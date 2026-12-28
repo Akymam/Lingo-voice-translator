@@ -104,7 +104,7 @@ impl Assist {
                 }
                 Err(e) => {
                     log(format!("{name}: {}", e.text(name))); turns = TURNS; self.healthy.store(false, SeqCst); fails += 1; let then = if self.only.load(Relaxed) { "Пока переводить некому" } else { "Пока перевожу сам" };
-                    let rest = match &e { Fail::Limit(t) => Some((300.0, format!("{t}. {then}"))), Fail::SignIn(t) => Some((f64::MAX, format!("{t}. {then}"))), _ if fails >= 3 => Some((30.0, format!("{name} не отвечает. {then}"))), _ => None };
+                    let rest = match &e { Fail::Limit(t) => Some((if name == "Gemini" { 40.0 } else { 300.0 }, format!("{t}. {then}"))), Fail::SignIn(t) => Some((f64::MAX, format!("{t}. {then}"))), _ if fails >= 3 => Some((30.0, format!("{name} не отвечает. {then}"))), _ => None };
                     if let Some((sec, t)) = rest { fails = 0; trouble = true; let old = { let mut g = lock(&self.t); g.rest = now() + sec; std::mem::take(&mut g.wait) }; drop(old); (self.state)(t, true) }
                 }
             }

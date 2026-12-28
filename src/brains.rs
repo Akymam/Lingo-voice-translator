@@ -54,7 +54,7 @@ pub fn show(what: &str) -> Res<()> {
 // ---- Gemini through Google's official address with the person's own key (Google does not let other programs use its subscription) ----
 
 pub const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
-const GEMINI: [&str; 5] = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const GEMINI: [&str; 5] = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.8-flash"]; // the light ones first: they answer within a second and have the largest free allowance, the big ones a few phrases a day
 static API: LazyLock<String> = LazyLock::new(|| var("LT_GEMINI").filter(|t| t.starts_with("http://127.0.0.1:")).unwrap_or("https://generativelanguage.googleapis.com/v1beta/".into()));
 fn key_name() -> &'static str { if API.starts_with("https") { "gemini.key" } else { "test.key" } }
 fn key_file() -> PathBuf { home("", key_name()).join(key_name()) }
@@ -67,16 +67,26 @@ fn crypt(b: &[u8], open: bool) -> Res<Vec<u8>> {
 /// Kept encrypted, only this Windows user can read it.
 pub fn save_key(k: &str) -> Res<()> { fs::create_dir_all(&*HOME)?; fs::write(HOME.join(key_name()), crypt(k.trim().as_bytes(), false)?)?; Ok(()) }
 
-struct Gemini { web: ureq::Agent, talk: Vec<(&'static str, String)>, rest: HashMap<String, f64>, level: HashMap<String, &'static str>, models: Vec<String>, key: String, good: String }
+struct Gemini { web: ureq::Agent, talk: Vec<(&'static str, String)>, /** till when nothing is left of its free allowance */ out: HashMap<String, f64>, /** till when it is asked last: was silent or busy */ rest: HashMap<String, f64>, level: HashMap<String, &'static str>, models: Vec<String>, key: String, good: String }
 impl Gemini {
     fn new() -> Self {
-        let mut c = ureq::Agent::config_builder().http_status_as_error(false);
+        let mut c = ureq::Agent::config_builder().http_status_as_error(false).tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build()); // the encryption of Windows itself: without this line every https request stops the thread
         // the same way to the internet as the browser has
         let r = registry(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings", &[]); let v = |k: &str| r.lines().find(|l| l.trim_start().starts_with(&format!("{k} "))).and_then(|l| l.split_whitespace().last()).unwrap_or("").to_string();
         if API.starts_with("https") { if v("ProxyEnable") == "0x1" { let p = v("ProxyServer"); let p = p.split(';').find_map(|x| x.strip_prefix("https=")).unwrap_or(p.split(';').next().unwrap_or("")).to_string(); if let Ok(p) = ureq::Proxy::new(&if p.contains("://") { p } else { format!("http://{p}") }) { c = c.proxy(Some(p)) } } } else { c = c.proxy(None) }
-        Gemini { web: c.build().into(), talk: vec![], rest: HashMap::new(), level: HashMap::new(), models: vec![], key: String::new(), good: fs::read_to_string(HOME.join("gemini.txt")).unwrap_or_default() } // the model that answered last time goes first
+        Gemini { web: c.build().into(), talk: vec![], out: HashMap::new(), rest: HashMap::new(), level: HashMap::new(), models: vec![], key: String::new(), good: fs::read_to_string(HOME.join("gemini.txt")).unwrap_or_default() } // the model that answered last time goes first
     }
     fn net(e: ureq::Error) -> Fail { match e { ureq::Error::Timeout(_) => Fail::Slow, ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Io(_) => Fail::Net, e => bad(e) } }
+    /// Why Google said no. The key is to blame only if Google says so: a good key must not be thrown away because of the country or a busy server.
+    fn refused(code: u16, body: &str) -> Fail {
+        let v: Value = serde_json::from_str(body).or_else(|_| serde_json::from_str::<Value>(body.trim_start_matches("data: "))).unwrap_or_default(); let v = if v.is_array() { v[0].clone() } else { v }; let why = v["error"]["message"].as_str().unwrap_or("").to_string(); let l = why.to_lowercase(); log(format!("Gemini: {code} {why}"));
+        if l.contains("location") { Fail::Other("Google не даёт Gemini в этой стране".into()) } else if code == 401 || l.contains("api key") { Fail::SignIn("Google не принял этот ключ. Проверь, что он скопирован целиком, или создай новый".into()) }
+        else if code == 403 { Fail::Other("Google не разрешает этому ключу Gemini. Создай новый ключ на странице Google".into()) } else if code == 429 { Fail::Limit("У Gemini закончился бесплатный лимит".into()) } else { Fail::Other(format!("Gemini: {code} {why}")) }
+    }
+    /// How long Google asks to wait, and whether the allowance of the whole day is gone.
+    fn pause(body: &str) -> (f64, bool) {
+        let day = body.contains("PerDay"); let ask = body.split("\"retryDelay\"").nth(1).and_then(|x| x.split('"').nth(1)).and_then(|x| x.trim_end_matches('s').parse::<f64>().ok()).unwrap_or(60.0); (if day { ask.max(1800.0) } else { ask.clamp(3.0, 120.0) }, day)
+    }
     fn forget() { let _ = fs::remove_file(HOME.join(key_name())); }
 }
 impl Brain for Gemini {
@@ -85,34 +95,33 @@ impl Brain for Gemini {
         if !has_key() { return Err(Fail::SignIn("Нужен бесплатный ключ Gemini".into())); }
         self.key = fs::read(key_file()).ok().and_then(|b| crypt(&b, true).ok()).and_then(|b| String::from_utf8(b).ok()).ok_or(Fail::SignIn("Ключ Gemini не читается, вставь его заново".into()))?;
         let mut r = self.web.get(format!("{}models?pageSize=200", *API)).header("x-goog-api-key", &self.key).config().timeout_global(Some(Duration::from_secs(20))).build().call().map_err(Self::net)?;
-        if matches!(r.status().as_u16(), 400 | 401 | 403) { Self::forget(); return Err(Fail::SignIn("Google не принял этот ключ. Проверь, что он скопирован целиком".into())); }
-        if r.status() != 200 { return Err(Fail::Other(format!("Gemini: {}", r.status().as_u16()))); }
+        if r.status() != 200 { let code = r.status().as_u16(); let f = Self::refused(code, &r.body_mut().read_to_string().unwrap_or_default()); if matches!(f, Fail::SignIn(_)) { Self::forget() } return Err(f); }
         let v: Value = r.body_mut().read_json().map_err(Self::net)?; let have: Vec<String> = v["models"].as_array().map(|l| l.iter().filter_map(|m| m["name"].as_str()).map(|n| n.replace("models/", "")).collect()).unwrap_or_default();
         self.models = GEMINI.iter().filter(|m| have.iter().any(|h| h == *m)).map(|m| m.to_string()).collect();
         if self.models.is_empty() { self.models = have.into_iter().filter(|m| m.contains("flash") && !["image", "tts", "live", "audio"].iter().any(|x| m.contains(x))).collect(); self.models.sort_by(|a, b| b.cmp(a)); self.models.truncate(3) }
         if self.models.is_empty() { return Err(Fail::Other("У Gemini не нашлось подходящей модели".into())); }
         // The key may be good and the models silent all the same: "connected" is said only after a real answer.
-        self.talk.clear(); self.rest.clear(); self.say("1 | Speaker 1 | Hey, how is it going?", rules, &mut |_| {}, s)?; self.talk.clear(); Ok(())
+        self.talk.clear(); self.out.clear(); self.rest.clear(); self.say("1 | Speaker 1 | Hey, how is it going?", rules, &mut |_| {}, s)?; self.talk.clear(); Ok(())
     }
     fn sign_in(&mut self, _: &Stop) -> Out<()> { Err(Fail::SignIn("Нужен бесплатный ключ Gemini".into())) }
     fn sign_out(&mut self) -> Out<()> { Self::forget(); Ok(()) }
     fn fresh(&mut self, _: &str, _: &Stop) -> Out<()> { self.talk.clear(); Ok(()) }
     fn say(&mut self, text: &str, rules: &str, so_far: &mut dyn FnMut(&str), s: &Stop) -> Out<String> {
-        let mut silent = false; let mut models = self.models.clone(); models.sort_by_key(|m| *m != self.good);
+        let mut silent = false; let mut models = self.models.clone(); models.sort_by_key(|m| (!m.contains("lite"), self.rest.get(m).is_some_and(|t| now() < *t), *m != self.good));
         for m in models {
-            if self.rest.get(&m).is_some_and(|t| now() < *t) { continue } // its free allowance is used up for now
+            if self.out.get(&m).is_some_and(|t| now() < *t) { continue } // its free allowance is used up for now
             let known = self.level.get(&m).copied(); let levels = match known { Some(l) => vec![l], None => vec!["minimal", "low", ""] };
             for level in levels {
                 s.check()?; let mut talk: Vec<Value> = self.talk.iter().map(|(r, t)| json!({"role": r, "parts": [{"text": t}]})).collect(); talk.push(json!({"role": "user", "parts": [{"text": text}]}));
                 let safe: Vec<Value> = ["HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT"].iter().map(|c| json!({"category": format!("HARM_CATEGORY_{c}"), "threshold": "BLOCK_NONE"})).collect(); // people swear, and it has to be translated
                 let body = json!({"systemInstruction": {"parts": [{"text": rules}]}, "contents": talk, "generationConfig": if level.is_empty() { json!({}) } else { json!({"thinkingConfig": {"thinkingLevel": level}}) },
                     "safetySettings": safe});
-                let t = now(); let left = Duration::from_secs_f64((s.until - now()).max(0.1)); let mut rest = |sec: f64| { self.rest.insert(m.clone(), now() + sec); };
-                // A model that keeps silent is left alone for a while, and the next one is asked.
-                let r = match self.web.post(format!("{}models/{m}:streamGenerateContent?alt=sse", *API)).header("x-goog-api-key", &self.key).config().timeout_recv_response(Some(Duration::from_secs(5))).timeout_global(Some(left)).build().send_json(&body) {
-                    Ok(r) => r, Err(ureq::Error::Timeout(_)) => { log(format!("Gemini: {m} is silent")); rest(600.0); silent = true; break } Err(e) => return Err(Self::net(e)) };
+                let t = now(); let left = Duration::from_secs_f64((s.until - now()).max(0.1)); let slow = &mut self.rest; let mut rest = |sec: f64| { slow.insert(m.clone(), now() + sec); };
+                // A model that keeps silent is asked last for a while. Not less than 6 s: the free answers often come after 3 s, and giving up earlier loses them all.
+                let mut r = match self.web.post(format!("{}models/{m}:streamGenerateContent?alt=sse", *API)).header("x-goog-api-key", &self.key).config().timeout_recv_response(Some(Duration::from_secs(6))).timeout_global(Some(left)).build().send_json(&body) {
+                    Ok(r) => r, Err(ureq::Error::Timeout(_)) => { log(format!("Gemini: {m} is silent")); rest(30.0); silent = true; break } Err(e) => return Err(Self::net(e)) };
                 let code = r.status().as_u16(); if code != 200 { log(format!("Gemini: {m} {level} {code}")) }
-                match code { 200 => {} 500 => { rest(180.0); silent = true; break } 400 if !level.is_empty() && known.is_none() => continue, 429 => { rest(60.0); break } 404 | 503 => { rest(180.0); break } 401 | 403 => return Err(Fail::SignIn("Google больше не принимает этот ключ Gemini".into())), _ => return Err(Fail::Other(format!("Gemini: {code}"))) }
+                match code { 200 => {} 500 => { rest(60.0); silent = true; break } 400 if !level.is_empty() && known.is_none() => continue, 429 => { let (sec, day) = Self::pause(&r.body_mut().read_to_string().unwrap_or_default()); log(format!("Gemini: {m} is used up for {}, again in {sec:.0}s", if day { "today" } else { "now" })); self.out.insert(m.clone(), now() + sec); break } 503 => { rest(60.0); silent = true; break } 404 => { self.out.insert(m.clone(), now() + 3600.0); break } _ => return Err(Self::refused(code, &r.body_mut().read_to_string().unwrap_or_default())) }
                 self.level.insert(m.clone(), level); let mut acc = String::new();
                 for l in BufReader::new(r.into_body().into_reader()).lines() {
                     s.check()?; let l = l.map_err(|_| Fail::Net)?; let Some(d) = l.strip_prefix("data: ") else { continue }; let Ok(v) = serde_json::from_str::<Value>(d) else { continue };
