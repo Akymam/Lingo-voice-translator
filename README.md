@@ -15,7 +15,7 @@
 - **Сохраняет разговор** в текстовый файл, если попросить.
 - **Понимает смешанную речь.** «Окей, я сделал fix и залил update»: английские слова внутри русской фразы тоже попадают в перевод.
 - **Пропускает музыку.** Песни не переводит, а разговор под музыку переводит.
-- **Уступает место игре.** Рядом с тяжёлой программой Lingo может освободить видеокарту (это по желанию, см. [ниже](#gemini-если-захочется)).
+- **Уступает место игре.** Рядом с тяжёлой программой Lingo может освободить видеокарту (это по желанию, см. [ниже](#gpt-или-gemini-если-захочется)).
 
 ## Что нужно
 
@@ -46,16 +46,21 @@ Windows 10 или 11, наушники и место на диске: модел
 
 Чтобы собеседники слышали перевод, нужен виртуальный микрофон. Подойдёт бесплатный [VB-CABLE](https://vb-audio.com/Cable/): поставь его и перезагрузи компьютер. Потом включи в Lingo «Говорить по-английски», а ниже выбери язык: английский или французский. Перевод услышат только в программе, выбранной сверху, а с «Весь компьютер» во всех сразу. В настройках Discord или игры микрофон должен стоять «По умолчанию» (Default). Если программа не умеет брать микрофон по умолчанию, выбери в ней «CABLE Output» вручную.
 
-### Gemini, если захочется
+### GPT или Gemini, если захочется
 
-Lingo полностью работает сам. Можно дополнительно подключить Gemini по бесплатному ключу Google: он сверяет перевод со смыслом всего разговора. Тогда **текст** разговора уходит в Google, звук не уходит никуда.
+Lingo полностью работает сам. Можно дополнительно подключить нейросеть из интернета, она сверяет перевод со смыслом всего разговора:
 
-**Если видеокарта нужна игре,** включи в настройках «Переводить через интернет». Тогда переводит только Gemini, а видеокарта почти свободна. Взамен перевод приходит после конца фразы, на пару секунд позже, и без интернета или при исчерпанном лимите ключа переводить будет некому. По умолчанию галочка выключена.
+- **GPT** работает по твоей подписке ChatGPT. Нужна программа [Codex](https://openai.com/codex/) от OpenAI: Lingo откроет страницу входа OpenAI, а сам вход хранит Codex.
+- **Gemini** работает по бесплатному ключу Google.
+
+Тогда **текст** разговора уходит в OpenAI или Google, звук не уходит никуда.
+
+**Если видеокарта нужна игре,** включи в настройках «Переводить через интернет». Тогда переводит только выбранная нейросеть, а видеокарта почти свободна. Взамен перевод приходит после конца фразы, на пару секунд позже, и без интернета или при исчерпанном лимите переводить будет некому. По умолчанию галочка выключена.
 
 ## Приватность
 
 - Распознавание, перевод и голос работают на твоём компьютере. Программа не собирает статистику и никуда не отправляет разговоры.
-- Интернет нужен только установщику и Gemini, если ты его подключишь.
+- Интернет нужен только установщику и GPT или Gemini, если ты их подключишь.
 - Разговоры сохраняются только по кнопке. Настройки и служебный журнал `log.txt` лежат в папке программы. В журнал могут попасть отдельные фразы, поэтому просмотри его, прежде чем кому-то отправлять.
 - Предупреждай собеседников, что пользуешься переводчиком: в некоторых странах это обязательно.
 
@@ -101,7 +106,7 @@ Lingo говорит голосом своего автора. Это часть
 - **It knows** the vocabulary of Unreal Engine and the names of the game Deadlock, and uses them only while the talk is about them. Songs are skipped.
 - **Local and free.** Speech recognition, translation (Gemma 4 12B through llama.cpp) and voices run on your own computer. No account, no telemetry. The interface is in Russian.
 
-**Need the video card for a game, or have none from NVIDIA?** Connect Gemini with your own Google key and turn on «Переводить через интернет» in the settings: the local model stays off the card, the text of the talk goes to Google, and the translation comes a couple of seconds later. Cards other than NVIDIA have not been tested.
+**Need the video card for a game, or have none from NVIDIA?** Connect GPT (your ChatGPT plan, through the Codex program) or Gemini (your own free Google key) and turn on «Переводить через интернет» in the settings: the local model stays off the card, the text of the talk goes to OpenAI or Google, and the translation comes a couple of seconds later. Cards other than NVIDIA have not been tested.
 
 **Install:** download `Lingo-Setup.exe` from the [latest release](../../releases/latest) and run it on Windows 10 or 11; it downloads the models and checks every file. The installer is not signed, so SmartScreen will ask: *More info → Run anyway*.
 

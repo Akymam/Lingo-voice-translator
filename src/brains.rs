@@ -3,6 +3,7 @@ use crate::util::*;
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, io::{BufRead, BufReader}, os::windows::process::CommandExt, path::PathBuf, process::Command, sync::{Arc, LazyLock, atomic::{AtomicBool, Ordering::*}}, time::Duration};
 
+#[path = "brains_gpt.rs"] mod gpt;
 
 pub enum Fail { /** the person has to sign in first */ SignIn(String), Limit(String), Slow, Net, Stopped, Other(String) }
 pub type Out<T> = Result<T, Fail>;
@@ -32,7 +33,7 @@ pub trait Brain: Send {
 }
 /// `side`: two conversations at once must not share a file with rules.
 pub fn make(kind: &str, side: &'static str) -> Box<dyn Brain> {
-    let _ = (kind, side); Box::new(Gemini::new())
+    let _ = side; if kind == "gpt" { Box::new(gpt::Gpt::new()) } else { Box::new(Gemini::new()) }
 }
 
 /// The key and the rules kept by this app.

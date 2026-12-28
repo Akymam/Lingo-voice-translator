@@ -1,11 +1,11 @@
 //! The window: shows what the engine tells and passes on what the person presses. All of it lives on the window's own thread.
 use crate::{audio, brains, clock::*, engine::*, settings::*, sounds::{LAUGH, face}, util::*, words::*};
-use slint::{Color, ComponentHandle, Model, ModelRc, VecModel, winit_030::{WinitWindowAccessor, winit}};
+use slint::{Color, ComponentHandle, Model, ModelRc, VecModel, winit_030::{EventResult, WinitWindowAccessor, winit}};
 use std::{cell::RefCell, collections::{HashMap, VecDeque}, path::PathBuf, rc::Rc, sync::{Arc, Mutex}, time::Duration};
 slint::include_modules!();
 
 const COLORS: [u32; 8] = [0x64D2FF, 0xFF9F0A, 0x30D158, 0xFF85A1, 0xDA8FFF, 0xFF6961, 0x66D4CF, 0xFFD60A];
-const VOLUME: [f64; 3] = [0.35, 0.65, 1.0]; const LETTERS: [f64; 3] = [15.0, 18.0, 22.0]; const BACK: [f64; 3] = [1.0, 0.8, 0.55]; const SHOWN: usize = 300;
+const LETTERS: [f64; 3] = [15.0, 18.0, 22.0]; const SHOWN: usize = 300;
 const TALK_HINT: [&str; 2] = ["Ты говоришь по-русски, а в программе, выбранной сверху, слышат английский", "Ты говоришь по-русски, а в программе, выбранной сверху, слышат французский"];
 fn color(c: u32) -> Color { Color::from_argb_encoded(0xFF00_0000 | c) }
 fn near(all: [f64; 3], v: f64) -> i32 { (0..3).min_by(|a, b| (all[*a] - v).abs().total_cmp(&(all[*b] - v).abs())).unwrap() as i32 }
@@ -144,11 +144,11 @@ impl State {
     }
     fn take(&mut self) {
         let (w, s) = (&self.w, &mut self.s); s.speak = w.get_speak(); s.on_the_fly = w.get_fly(); let online = s.online != w.get_online(); s.online = w.get_online(); s.show_english = w.get_show_src(); s.top_most = w.get_pin(); s.topic = w.get_topic().into();
-        if near(VOLUME, s.volume) != w.get_volume() { s.volume = VOLUME[w.get_volume() as usize] } if near(LETTERS, s.font_size) != w.get_letters() { s.font_size = LETTERS[w.get_letters() as usize] } if near(BACK, s.opacity) != w.get_back() { s.opacity = BACK[w.get_back() as usize] } s.mic_filter = w.get_filter() as f64;
+        if (s.volume * 100.0).round() != w.get_volume() as f64 { s.volume = w.get_volume() as f64 / 100.0 } if near(LETTERS, s.font_size) != w.get_letters() { s.font_size = LETTERS[w.get_letters() as usize] } if (100.0 - s.opacity * 100.0).round() != w.get_faded() as f64 { s.opacity = 1.0 - w.get_faded() as f64 / 100.0 } s.mic_filter = w.get_filter() as f64;
         self.apply(); self.s.save(); if online { self.ai_look(None) }
     }
     fn apply(&self) {
-        let (w, s, e) = (&self.w, &self.s, &self.e); w.set_glass(s.opacity as f32); w.set_size(s.font_size as f32); self.all_fresh(); e.voice.out.volume(s.volume as f32); if self.ready { e.voice.turn(s.speak) }
+        let (w, s, e) = (&self.w, &self.s, &self.e); w.set_size(s.font_size as f32); self.all_fresh(); e.voice.out.volume(s.volume as f32); if self.ready { e.voice.turn(s.speak) }
         e.fly.store(s.on_the_fly, std::sync::atomic::Ordering::Relaxed); e.set_only(s.online); e.mine.aim(&s.source); if e.topic() != s.topic { e.set_topic(&s.topic) } e.mine.own.strength.store(s.mic_filter as u8, std::sync::atomic::Ordering::Relaxed);
     }
     /// Into which language I am translated; can be changed in the middle of a talk.
@@ -176,8 +176,8 @@ fn close() -> bool {
 
 pub fn run() -> Res<()> {
     let w = App::new()?; let e = Engine::new(told); let s = Settings::load(); let rows = Rc::new(VecModel::default()); w.set_rows(ModelRc::from(rows.clone())); place(&w, &s);
-    w.set_speak(s.speak); w.set_fly(s.on_the_fly); w.set_online(s.online); w.set_show_src(s.show_english); w.set_pin(s.top_most); w.set_topic(s.topic.as_str().into()); w.set_volume(near(VOLUME, s.volume)); w.set_letters(near(LETTERS, s.font_size)); w.set_back(near(BACK, s.opacity)); w.set_filter(s.mic_filter as i32); w.set_talk_hint(TALK_HINT[s.french as usize].into()); w.set_french(s.french); let _ = e.mine.french(s.french);
-    w.on_run(|| { with(State::toggle); }); w.on_open_list(|| { with(|s| { s.fill(); s.w.set_list_open(true) }); }); w.on_changed_setting(|| { with(State::take); }); w.on_choose_ai(|k| { with(|s| if s.w.get_ai() != k || k.is_empty() { s.use_ai(&k, true) }); }); w.on_toggle_talk(|| { with(State::talk); }); w.on_tongue(|i| { with(|s| s.tongue(i == 1)); });
+    w.set_speak(s.speak); w.set_fly(s.on_the_fly); w.set_online(s.online); w.set_show_src(s.show_english); w.set_pin(s.top_most); w.set_topic(s.topic.as_str().into()); w.set_volume((s.volume * 100.0).round().clamp(0.0, 100.0) as f32); w.set_letters(near(LETTERS, s.font_size)); w.set_faded((100.0 - s.opacity * 100.0).round().clamp(0.0, 100.0) as f32); w.set_filter(s.mic_filter as i32); w.set_talk_hint(TALK_HINT[s.french as usize].into()); w.set_french(s.french); let _ = e.mine.french(s.french);
+    w.on_run(|| { with(State::toggle); }); w.on_open_list(|| { with(|s| { s.fill(); s.w.set_list_open(true) }); }); w.on_changed_setting(|| { with(State::take); }); w.on_louder(|| { with(|s| s.e.voice.out.volume(s.w.get_volume() / 100.0)); }); w.on_choose_ai(|k| { with(|s| if s.w.get_ai() != k || k.is_empty() { s.use_ai(&k, true) }); }); w.on_toggle_talk(|| { with(State::talk); }); w.on_tongue(|i| { with(|s| s.tongue(i == 1)); });
     w.on_pick(|i| { with(|s| if let Some(x) = s.sources.get(i as usize).cloned() { s.s.source = x.key.clone(); s.s.save(); s.e.mine.aim(&x.key); s.w.set_source_title(x.title.as_str().into()); if s.w.get_running() { let e = s.e.clone(); back(move || e.listen(x)) } }); });
     w.on_forget_ai(|k| { with(|s| { s.choice += 1; s.w.set_ai("".into()); s.w.set_need_key(false); s.s.ai.clear(); s.s.save(); let e = s.e.clone(); back(move || e.ai.forget(&k)) }); });
     w.on_key_page(|| if let Err(e) = brains::open_page(brains::KEY_PAGE) { with(|s| s.note(e.to_string(), true)); }); w.on_key_ok(|k| { with(|s| if k.trim().len() < 20 { s.note("Вставь ключ целиком", false) } else { match brains::save_key(&k) { Ok(()) => s.use_ai("gemini", true), Err(e) => s.note(e.to_string(), true) } }); });
@@ -188,7 +188,7 @@ pub fn run() -> Res<()> {
     w.on_minimize(|| { with(|s| s.w.window().set_minimized(true)); }); w.on_close(|| { close(); }); w.window().on_close_requested(|| { close(); slint::CloseRequestResponse::KeepWindowShown });
     w.on_rename(|i| { with(|s| if let Some(l) = s.talk.get(s.gone + i as usize) && l.speaker > 0 { s.w.set_old_name(s.names.get(&l.speaker).cloned().unwrap_or_default().into()); s.w.set_naming(i) }); }); w.on_named(|t| { with(|s| s.named(&t)); });
     w.on_copy(|i| { with(|s| if let Some(l) = s.talk.get(s.gone + i as usize) { let t = if l.mine { format!("Я: {}\n{}", l.src, l.said) } else { format!("{}: {}\n{}", s.label(l), l.shown(), l.src).trim_end().to_string() }; copy(&t) }); });
-    let ai = !s.ai.is_empty() && (s.ai != "gemini" || brains::has_key()); e.set_topic(&s.topic); w.show()?; end_of_windows(&w);
+    let ai = !s.ai.is_empty() && (s.ai != "gemini" || brains::has_key()); e.set_topic(&s.topic); w.show()?; end_of_windows(&w); under_mouse(&w);
     ST.with(|st| *st.borrow_mut() = Some(State { w, e: e.clone(), s, talk: vec![], at: HashMap::new(), gone: 0, sounds: 0, rows, names: HashMap::new(), sources: vec![], unsaved: false, file: None, after: None, choice: 0, ai_done: 0, ai_told: false, ai_note: String::new(), before: String::new(), ready: false, closing: false }));
     with(|s| { s.fill(); s.hint(); s.apply() });
     if let Some(d) = var("LT_LOOK") { look(d.into()) } else {
@@ -203,8 +203,15 @@ pub fn run() -> Res<()> {
 /// Where the window was the last time, if that place still exists; otherwise the middle of the screen.
 fn place(w: &App, s: &Settings) {
     #[link(name = "user32")] unsafe extern "system" { fn GetSystemMetrics(i: i32) -> i32; fn GetDpiForSystem() -> u32; } let m = |i| unsafe { GetSystemMetrics(i) } as f64; let k = unsafe { GetDpiForSystem() } as f64 / 96.0; let (x0, y0, x1, y1) = (m(76) / k, m(77) / k, (m(76) + m(78)) / k - 80.0, (m(77) + m(79)) / k - 80.0);
-    let (x, y) = match (s.left, s.top) { (Some(x), Some(y)) if var("LT_SHOT").is_some() => (x, y), (Some(x), Some(y)) if x >= x0 && x < x1 && y >= y0 && y < y1 => (x, y), _ => ((m(0) / k - s.width) / 2.0, (m(1) / k - s.height) / 2.0) };
+    let (x, y) = match (s.left, s.top) { (Some(x), Some(y)) if var("LT_SHOT").or(var("LT_LOOK")).is_some() => (x, y), (Some(x), Some(y)) if x >= x0 && x < x1 && y >= y0 && y < y1 => (x, y), _ => ((m(0) / k - s.width) / 2.0, (m(1) / k - s.height) / 2.0) };
     w.window().set_size(slint::LogicalSize::new(s.width.max(400.0) as f32, s.height.max(300.0) as f32)); w.window().set_position(slint::LogicalPosition::new(x as f32, y as f32));
+}
+/// A window that has faded away comes back under the mouse.
+fn under_mouse(w: &App) {
+    let a = w.as_weak(); w.window().on_winit_window_event(move |_, e| {
+        use winit::event::WindowEvent::*; let on = match e { CursorEntered { .. } | CursorMoved { .. } => true, CursorLeft { .. } => false, _ => return EventResult::Propagate };
+        if let Some(w) = a.upgrade() && w.get_mouse() != on { w.set_mouse(on) } EventResult::Propagate
+    });
 }
 /// Windows is turning off: no time to ask, save the talk.
 fn end_of_windows(w: &App) {
