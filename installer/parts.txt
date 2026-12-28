@@ -1,4 +1,4 @@
-url https://github.com/Akymam/Lingo/releases/download/v2.0/
+url https://github.com/Akymam/Lingo-voice-translator/releases/download/v2.0/
 whole 96967663
 part Lingo-program-1.bin 35890349 691b7c172fa5603804c3bb7b6bf053816b4a583315e876456a3d42aa81d1d1fb
 whole 10466185524
