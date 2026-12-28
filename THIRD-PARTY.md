@@ -33,6 +33,7 @@
 | CUDA Runtime, cuBLAS | NVIDIA | [NVIDIA CUDA EULA](https://docs.nvidia.com/cuda/eula/index.html), распространяемые файлы |
 | LLVM OpenMP | LLVM Project | Apache 2.0 с исключением LLVM |
 | [Slint](https://slint.dev), окно программы | SixtyFPS GmbH | GPL-3.0 |
+| [CED-mini](https://github.com/RicherMans/CED) в виде от [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache-2.0 | узнаёт смех, кашель, аплодисменты и другие звуки |
 | Библиотеки Rust | разные | полный список: [licenses/rust.txt](licenses/rust.txt) |
 
 ## Названия

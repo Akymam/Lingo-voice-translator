@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(clippy::too_many_arguments)]
-mod assist; mod audio; mod brains; mod chain; mod child; mod clock; mod engine; mod ffi; mod flow; mod lab; mod llm; mod mine; mod ort; mod own; mod quiet; mod room; mod say; mod sherpa; mod settings; mod speaker; mod speech; mod topic; mod util; mod voice; mod wav; mod win; mod words;
+mod assist; mod audio; mod brains; mod chain; mod child; mod clock; mod engine; mod ffi; mod flow; mod lab; mod llm; mod mine; mod ort; mod own; mod quiet; mod room; mod say; mod sherpa; mod settings; mod speaker; mod sounds; mod speech; mod topic; mod util; mod voice; mod wav; mod win; mod words;
 
 use util::log;
 

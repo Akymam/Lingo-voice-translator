@@ -1,5 +1,5 @@
 //! Connects sound, recognition, translation and voice.
-use crate::{assist::*, audio::*, chain::*, flow::*, llm::*, mine::*, room, say::Maker, speech::*, util::*, voice::*, words::*};
+use crate::{assist::*, audio::*, chain::*, flow::*, llm::*, mine::*, room, say::Maker, sounds::*, speech::*, util::*, voice::*, words::*};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::{collections::HashMap, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, Ordering::*}}, time::Duration};
 
@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool
 pub enum Ev {
     Status(String, bool), /** the sample of the voice sounds */ Sample, VoiceReady, Src { id: i64, speaker: i32, text: String }, Text { id: i64, said: String, next: String, done: bool },
     /// Who has made the translation: the name of an AI, or nobody: this computer. `sure`: it is not going to change.
-    By { id: i64, who: String, sure: bool }, Better { id: i64, text: String, note: String, who: String }, Note(i64, String), Same(i32, i32), Drop(i64), Ai(String, bool),
+    By { id: i64, who: String, sure: bool }, Better { id: i64, text: String, note: String, who: String }, Note(i64, String), Same(i32, i32), Drop(i64), /** laughter, a sigh */ Sound(&'static str), Ai(String, bool),
     MineState(String, bool), MineLive(String), MineSrc { id: i64, text: String }, MineText { id: i64, said: String, next: String, done: bool }, MineSpoken(i64, bool), MineNote(i64, String), MineDrop(i64),
 }
 
@@ -58,8 +58,8 @@ impl Engine {
     /// For tests: 1 - as if a heavy program were open, 0 - as if there were none; or a file with one of these.
     fn forced() -> Option<bool> { let v = var("LT_LIGHT")?; let v = if v.len() > 1 { std::fs::read_to_string(v).unwrap_or("0".into()) } else { v }; Some(v.trim() == "1") }
     fn others(&self, r: room::Room) -> f64 { r.used - if self.llm.up() { MODEL_GB } else { 0.0 } - if self.voice.on() || self.mine.on() { VOICE_GB } else { 0.0 } }
-    fn busy(&self) -> bool { if let Some(f) = Self::forced() { return f } let (r, up) = (room::look(), self.llm.up()); self.others(r) > 8.0 || r.free < if up { 2.0 } else { MODEL_GB + 2.0 } || r.ram < if up { 3.0 } else { 5.0 } || r.reserve < if up { 5.0 } else { 17.0 } }
-    fn free(&self) -> bool { if let Some(f) = Self::forced() { return !f } let r = room::look(); self.others(r) < 6.5 && r.free > MODEL_GB + 3.0 && r.ram > 8.0 && r.reserve > 20.0 }
+    fn busy(&self) -> bool { if let Some(f) = Self::forced() { return f } let (r, up) = (room::look(), self.llm.up()); r.free < if up { 2.0 } else { MODEL_GB + 2.0 } || r.ram < if up { 3.0 } else { 5.0 } || r.reserve < if up { 5.0 } else { 17.0 } }
+    fn free(&self) -> bool { if let Some(f) = Self::forced() { return !f } let r = room::look(); r.free > MODEL_GB + 2.5 && r.ram > 8.0 && r.reserve > 20.0 }
 
     /// "Translate through the internet" in the settings. Turned off: the model comes back at once, if there is room.
     pub fn set_only(self: &Arc<Self>, on: bool) {
@@ -98,12 +98,14 @@ impl Engine {
     fn words(&self, news: Receiver<News>, late: Sender<Late>) {
         let jobs = self.flow.get().unwrap().sender(); let mut waits = 0i64; // the last phrase that went the slow way: the following ones keep behind it
         for n in news { match n {
-            News::Live(_) => {} News::Same { from, into } => self.tell(Ev::Same(from, into)),
-            News::Gone(id) => { self.tell(Ev::Drop(id)); let _ = jobs.send(Job { id, who: String::new(), text: String::new(), heard: now(), done: true, ready: None, gone: true }); }
-            News::Grow { id, speaker, text, heard } => if self.fly.load(Relaxed) && self.llm.up() && waits == 0 { self.tell(Ev::Src { id, speaker, text: text.clone() }); let _ = jobs.send(Job { id, who: self.name(speaker), text, heard, done: false, ready: None, gone: false }); },
-            News::Done { id, speaker, text, heard, audio } => {
-                if !text.is_empty() { self.tell(Ev::Src { id, speaker, text: text.clone() }); if language(&text) != "RU" { self.mine.ai.note(format!("# {}: {text}", self.name(speaker))) } }
-                if self.llm.up() && (waits == 0 || late.is_empty()) || text.is_empty() { waits = 0; if self.ai.on() { lock(&self.audio).insert(id, audio); } let _ = jobs.send(Job { id, who: self.name(speaker), text, heard, done: true, ready: None, gone: false }); continue }
+            News::Live(_) => {} News::Sound(k) => { self.tell(Ev::Sound(k)); let t = format!("# ({})", k.split_once(' ').map_or(k, |x| x.1)); self.ai.note(t.clone()); self.mine.ai.note(t) } News::Same { from, into } => self.tell(Ev::Same(from, into)),
+            News::Gone(id) => { self.tell(Ev::Drop(id)); let _ = jobs.send(Job { id, who: String::new(), text: String::new(), other: String::new(), heard: now(), done: true, ready: None, gone: true }); }
+            News::Grow { id, speaker, text, heard, .. } => if self.fly.load(Relaxed) && self.llm.up() && waits == 0 { let src = text; let text = strip(&src).0; if text.is_empty() { continue } self.tell(Ev::Src { id, speaker, text: src }); let _ = jobs.send(Job { id, who: self.name(speaker), text, other: String::new(), heard, done: false, ready: None, gone: false }); },
+            News::Done { id, speaker, text, heard, audio, .. } => {
+                let src = text; let text = strip(&src).0; // laughter is not translated and not read aloud: there is a face for it
+                if text.is_empty() && !src.is_empty() { self.tell(Ev::Drop(id)); self.tell(Ev::Sound(LAUGH)); let _ = jobs.send(Job { id, who: String::new(), text, other: String::new(), heard, done: true, ready: None, gone: true }); continue }
+                if !text.is_empty() { self.tell(Ev::Src { id, speaker, text: src }); if language(&text) != "RU" { self.mine.ai.note(format!("# {}: {text}", self.name(speaker))) } }
+                if self.llm.up() && (waits == 0 || late.is_empty()) || text.is_empty() { waits = 0; if self.ai.on() { lock(&self.audio).insert(id, audio); } let _ = jobs.send(Job { id, who: self.name(speaker), text, other: String::new(), heard, done: true, ready: None, gone: false }); continue }
                 let (tx, better) = crossbeam_channel::bounded(1); waits = id; if quick(&text).is_some() || language(&text) == "RU" { let _ = tx.send(None); } else { self.ai.improve(Phrase { id, who: self.name(speaker), src: text.clone(), said: String::new(), audio: Some(audio.clone()), then: Some(Box::new(move |b| { let _ = tx.send(b); })) }) }
                 let _ = late.send(Late { id, speaker, text, heard, audio, better });
             }
@@ -116,7 +118,7 @@ impl Engine {
             let who = self.name(l.speaker); let mut b = l.better.recv().ok().flatten(); let easy = quick(&l.text).is_some() || language(&l.text) == "RU"; if b.is_none() && !easy { self.ai.wait_connected() }
             if b.is_none() && !easy && self.ai.on() && !self.llm.up() { let (tx, rx) = crossbeam_channel::bounded(1); self.ai.improve(Phrase { id: l.id, who: who.clone(), src: l.text.clone(), said: String::new(), audio: Some(l.audio.clone()), then: Some(Box::new(move |b| { let _ = tx.send(b); })) }); b = rx.recv().ok().flatten() }
             if b.is_none() && !easy && let Err(e) = self.here("no answer for a phrase") { self.status(e.to_string(), true) }
-            if b.is_some() { self.tell(Ev::By { id: l.id, who: self.ai.name().into(), sure: true }) } let _ = jobs.send(Job { id: l.id, who, text: l.text, heard: l.heard, done: true, ready: b.map(|b| b.text), gone: false });
+            if b.is_some() { self.tell(Ev::By { id: l.id, who: self.ai.name().into(), sure: true }) } let _ = jobs.send(Job { id: l.id, who, text: l.text, other: String::new(), heard: l.heard, done: true, ready: b.map(|b| b.text), gone: false });
         }
     }
 

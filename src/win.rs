@@ -1,5 +1,5 @@
 //! The window: shows what the engine tells and passes on what the person presses. All of it lives on the window's own thread.
-use crate::{audio, brains, clock::*, engine::*, settings::*, util::*, words::*};
+use crate::{audio, brains, clock::*, engine::*, settings::*, sounds::{LAUGH, face}, util::*, words::*};
 use slint::{Color, ComponentHandle, Model, ModelRc, VecModel, winit_030::{WinitWindowAccessor, winit}};
 use std::{cell::RefCell, collections::{HashMap, VecDeque}, path::PathBuf, rc::Rc, sync::{Arc, Mutex}, time::Duration};
 slint::include_modules!();
@@ -12,11 +12,12 @@ fn near(all: [f64; 3], v: f64) -> i32 { (0..3).min_by(|a, b| (all[*a] - v).abs()
 
 /// One phrase of the talk.
 #[derive(Default)] struct Line { id: i64, mine: bool, speaker: i32, at: When, t: f64, said: String, next: String, note: String, src: String, by: String, strong: bool, run: u32, glow: bool }
+impl Line { /** The translation with a face, if the person laughed. */ fn shown(&self) -> String { let f = face(&self.src); let t = self.said.trim_start().trim_start_matches(". ").trim_start_matches(", "); if f.is_empty() || !self.next.is_empty() || t.is_empty() { t.into() } else { format!("{} {f}", t.trim_end()) } } }
 
 const WARMING: &str = "Можно начинать, голос ещё загружается…";
 const PREPARE: &str = "Готовлю голос…";
 struct State {
-    w: App, e: Arc<Engine>, s: Settings, talk: Vec<Line>, at: HashMap<(bool, i64), usize>, gone: usize, rows: Rc<VecModel<Row>>, names: HashMap<i32, String>, sources: Vec<audio::Source>,
+    w: App, e: Arc<Engine>, s: Settings, talk: Vec<Line>, at: HashMap<(bool, i64), usize>, gone: usize, /** the last number given to a sound, they go down */ sounds: i64, rows: Rc<VecModel<Row>>, names: HashMap<i32, String>, sources: Vec<audio::Source>,
     unsaved: bool, file: Option<PathBuf>, after: Option<fn()>, choice: u64, ai_done: u32, ai_told: bool, ai_note: String, before: String, ready: bool, closing: bool,
 }
 thread_local!(static ST: RefCell<Option<State>> = const { RefCell::new(None) });
@@ -36,8 +37,8 @@ impl State {
         let l = &self.talk[i]; let empty = l.said.is_empty() && l.next.is_empty(); let lang = language(&l.src); let gap = if i == self.gone { 0.0 } else if l.run == 0 { 14.0 } else { 4.0 };
         let c = if l.mine { color(COLORS[7]) } else if l.speaker == 0 { color(0x808080) } else { color(COLORS[(l.speaker as usize - 1) % 8]) };
         let base = Row { id: l.id as i32, mine: l.mine, speaker: if l.mine { -1 } else { l.speaker }, who: self.label(l).into(), color: c, time: if l.mine || lang.is_empty() { l.at.time() } else { format!("{}  {lang}", l.at.time()) }.into(), head: l.run == 0, gap, note: l.note.as_str().into(), by: l.by.as_str().into(), strong: l.strong, glow: l.glow, ..Default::default() };
-        if l.mine { Row { said: l.src.as_str().into(), src: if empty { "…".into() } else { format!("{}{}", l.said, l.next).into() }, show_src: true, ..base } }
-        else { Row { said: if empty { "…".into() } else { l.said.trim_start().into() }, next: if empty { "".into() } else { l.next.as_str().into() }, waiting: empty, src: l.src.as_str().into(), show_src: self.s.show_english && l.src != l.said, ..base } }
+        if l.mine { Row { said: l.src.as_str().into(), src: if empty { "…".into() } else { format!("{}{}", l.said, l.next).into() }, show_src: true, ..base } } // my own words are shown as they were said
+        else { Row { said: if empty { "…".into() } else { l.shown().into() }, next: if empty { "".into() } else { l.next.as_str().into() }, waiting: empty, src: l.src.as_str().into(), show_src: self.s.show_english && !l.src.is_empty() && l.src != l.said, ..base } }
     }
     fn fresh(&self, i: usize) { if i >= self.gone && i < self.talk.len() { self.rows.set_row_data(i - self.gone, self.row(i)) } }
     fn all_fresh(&self) { for i in self.gone..self.talk.len() { self.fresh(i) } }
@@ -71,7 +72,11 @@ impl State {
             Ev::Text { id, said, next, done } => self.edit(false, id, |l| { l.said = said; l.next = next; if done && l.by == "говорит…" { l.by.clear() } else if !done { l.by = "говорит…".into() } }),
             Ev::By { id, who, sure } => { if sure && !who.is_empty() { self.ai_done += 1; if !self.ai_told { self.ai_look(None) } } self.edit(false, id, |l| { if l.strong { return } l.strong = sure && !who.is_empty(); l.by = if who.is_empty() { "компьютер".into() } else if sure { format!("✓ {who}") } else { format!("{who} уточняет…") } }) }
             Ev::Better { id, text, note, who } => { let same = self.line(false, id).is_some_and(|i| self.talk[i].said.trim() == text); self.edit(false, id, |l| { l.said = text; l.note = note; l.by = format!("✓ {who}"); l.strong = true }); if !same { self.glow(id) } self.ai_done += 1; if !self.ai_told { self.ai_look(None) } }
-            Ev::Note(id, n) => self.edit(false, id, |l| l.note = n), Ev::Drop(id) => self.drop_line(false, id), Ev::Same(a, b) => self.relabel(a, b),
+            Ev::Note(id, n) => self.edit(false, id, |l| l.note = n), Ev::Drop(id) => self.drop_line(false, id),
+            Ev::Sound(k) => {
+                let told = self.talk.iter().rev().take(4).any(|l| !l.mine && now() - l.t < 7.0 && (l.said == k || k == LAUGH && face(&l.src) == "😂")); if told { return }
+                self.sounds -= 1; let id = self.sounds; self.begin(false, id, 0, String::new()); self.edit(false, id, |l| l.said = k.into())
+            } Ev::Same(a, b) => self.relabel(a, b),
             Ev::Ai(t, bad) => { self.ai_note = if bad { t.clone() } else { String::new() }; self.ai_told = bad || t.starts_with("Лимит"); self.ai_look(Some(t)) }
             Ev::MineState(t, bad) => { if bad { self.w.set_talk(false); self.w.set_my_live("".into()); self.note(&t, true) } self.w.set_talk_hint(if bad { TALK_HINT.into() } else { t.into() }) }
             Ev::MineLive(t) => if self.w.get_talk() { self.w.set_my_live(if self.talk.last().is_some_and(|l| l.mine && l.by == "перевожу…" && !l.src.is_empty()) { "".into() } else { live_until(t.is_empty()); t.into() }) },
@@ -98,7 +103,7 @@ impl State {
         let r = (|| -> Res<PathBuf> {
             let (a, b) = (self.talk.first().ok_or("нечего сохранять")?.at, self.talk.last().unwrap().at); let from = self.w.get_source_title().replace(" (не запущен)", ""); let mut t = format!("\u{feff}Разговор {}, {}–{}\r\nОткуда: {from}\r\n\r\n", a.day_name(), a.short(), b.short());
             for l in &self.talk {
-                let (one, two) = if l.mine { (l.src.trim(), l.said.trim()) } else if l.said.trim().is_empty() { (l.src.trim(), "") } else { (l.said.trim(), l.src.trim()) }; if one.is_empty() { continue }
+                let shown = l.shown(); let (one, two) = if l.mine { (l.src.trim(), l.said.trim()) } else if l.said.trim().is_empty() { (l.src.trim(), "") } else { (shown.trim(), l.src.trim()) }; if one.is_empty() { continue }
                 t += &format!("[{}] {}: {one}{}\r\n", l.at.time(), self.label(l), if l.note.is_empty() { String::new() } else { format!(" ({})", l.note) }); if !two.is_empty() && two != one { t += &format!("           {two}\r\n") } t += "\r\n";
             }
             let f = match &self.file { Some(f) => f.clone(), None => { let d = Self::dir(); std::fs::create_dir_all(&d)?; let n = format!("{} {}", a.file(), from.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "")); let n = n.trim(); let mut f = d.join(format!("{n}.txt")); let mut i = 2; while f.exists() { f = d.join(format!("{n} ({i}).txt")); i += 1 } f } };
@@ -177,9 +182,9 @@ pub fn run() -> Res<()> {
     w.on_ask_save(|| { let f = with(|s| { s.w.set_asking(false); if s.save() { s.after.take() } else { None } }).flatten(); if let Some(f) = f { f() } }); w.on_ask_drop(|| { let f = with(|s| { s.w.set_asking(false); s.unsaved = false; s.after.take() }).flatten(); if let Some(f) = f { f() } });
     w.on_minimize(|| { with(|s| s.w.window().set_minimized(true)); }); w.on_close(|| { close(); }); w.window().on_close_requested(|| { close(); slint::CloseRequestResponse::KeepWindowShown });
     w.on_rename(|i| { with(|s| if let Some(l) = s.talk.get(s.gone + i as usize) && l.speaker > 0 { s.w.set_old_name(s.names.get(&l.speaker).cloned().unwrap_or_default().into()); s.w.set_naming(i) }); }); w.on_named(|t| { with(|s| s.named(&t)); });
-    w.on_copy(|i| { with(|s| if let Some(l) = s.talk.get(s.gone + i as usize) { let t = if l.mine { format!("Я: {}\n{}", l.src, l.said) } else { format!("{}: {}\n{}", s.label(l), l.said, l.src) }; copy(&t) }); });
+    w.on_copy(|i| { with(|s| if let Some(l) = s.talk.get(s.gone + i as usize) { let t = if l.mine { format!("Я: {}\n{}", l.src, l.said) } else { format!("{}: {}\n{}", s.label(l), l.shown(), l.src).trim_end().to_string() }; copy(&t) }); });
     let ai = !s.ai.is_empty() && (s.ai != "gemini" || brains::has_key()); e.set_topic(&s.topic); w.show()?; end_of_windows(&w);
-    ST.with(|st| *st.borrow_mut() = Some(State { w, e: e.clone(), s, talk: vec![], at: HashMap::new(), gone: 0, rows, names: HashMap::new(), sources: vec![], unsaved: false, file: None, after: None, choice: 0, ai_done: 0, ai_told: false, ai_note: String::new(), before: String::new(), ready: false, closing: false }));
+    ST.with(|st| *st.borrow_mut() = Some(State { w, e: e.clone(), s, talk: vec![], at: HashMap::new(), gone: 0, sounds: 0, rows, names: HashMap::new(), sources: vec![], unsaved: false, file: None, after: None, choice: 0, ai_done: 0, ai_told: false, ai_note: String::new(), before: String::new(), ready: false, closing: false }));
     with(|s| { s.fill(); s.hint(); s.apply() });
     if let Some(d) = var("LT_LOOK") { look(d.into()) } else {
         back(move || { let r = e.load(ai).map_err(|x| x.to_string()); let why = if r.is_err() { e.llm.trouble() } else { String::new() }; ui(move |s| match r {

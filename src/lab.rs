@@ -10,6 +10,10 @@ pub fn run(a: &[String]) -> Res<()> {
         "chain" => chain_text(arg(2), arg(3) == "en", arg(4), arg(5) == "show")?,
         // which words of a trade are found in every line, and when the talk is taken to be about them: --lab terms file [mine]
         "terms" => { crate::topic::look("", false); std::thread::sleep(std::time::Duration::from_millis(400)); let t = Instant::now(); let s = std::fs::read_to_string(arg(2))?; let mut n = 0; for l in s.lines().filter(|l| !l.trim().is_empty()) { n += 1; let (a, b) = crate::topic::look(l, arg(3) == "mine"); println!("{l}{}\n  {}", if a == l { String::new() } else { format!("  ==> {a}") }, b.trim()) } println!("{:.2} ms a line", t.elapsed().as_secs_f64() * 1000.0 / n as f64) }
+        "strip" => for l in std::fs::read_to_string(arg(2))?.lines() { println!("{l}  =>  {:?} {} {:?}", crate::sounds::strip(l), crate::sounds::face(l), crate::words::quick(l)) },
+        "sounds" => sounds(arg(2), arg(3).parse().unwrap_or(2.0), arg(4) == "ear")?,
+        "music" => music(arg(2), arg(3).parse().unwrap_or(4.0), arg(4), arg(5).parse().unwrap_or(1.0))?,
+        "mixed" => mixed(arg(2), arg(3), arg(4))?,
         "say" => say(arg(2), arg(3), arg(4))?,
         "hear" => hear(arg(2), arg(3) == "mine", arg(4).parse().unwrap_or(1.0))?,
         "flow" => flow(arg(2), arg(3), arg(4) == "mine", arg(5), arg(6).parse().unwrap_or(999.0))?,
@@ -69,9 +73,26 @@ fn chain_with(llm: Arc<Llm>, mine: bool, file: &str, show: bool) -> Res<()> {
     Ok(())
 }
 
+/// Russian with English words in it, one recording after another: how it is heard and translated. --lab mixed http://127.0.0.1:9101 start-of-names world|second|none
+fn mixed(at: &str, names: &str, kind: &str) -> Res<()> {
+    use crate::sherpa::*; let l = model(at)?; let (tx, rx) = crossbeam_channel::unbounded(); let s = Speech::new(true, tx)?; if kind != "none" { let e = Arc::new(Ear::new(if kind == "second" { Kind::Second } else { Kind::World })?); s.second(move || Some(e.clone())) }
+    let p = std::path::Path::new(names); let mut f: Vec<_> = std::fs::read_dir(p.parent().ok_or("")?)?.flatten().map(|f| f.path()).filter(|f| f.to_string_lossy().ends_with("wav") && f.file_name().unwrap().to_string_lossy().starts_with(&*p.file_name().unwrap().to_string_lossy())).collect(); f.sort(); let mut took = vec![];
+    for f in f { let (a, r) = wav::read(&f.to_string_lossy())?; let mut a = wav::rate(&a, r, 16000); a.extend(vec![0.0; 24000]); for c in a.chunks(320) { s.feed(c.to_vec()); std::thread::sleep(std::time::Duration::from_millis(5)) } while s.queued() > 0.0 { std::thread::sleep(std::time::Duration::from_millis(20)) } std::thread::sleep(std::time::Duration::from_millis(150));
+        let mut c = Chain::new(l.clone(), true); println!("-- {}", f.file_stem().unwrap().to_string_lossy()); let mut id = 0;
+        for n in rx.try_iter() { if let News::Done { text, other, .. } = n && !text.is_empty() { c.other = other.clone(); let t = Instant::now(); id += 1; c.look(id, "Me", &text, true)?; c.take(0.0); let w = c.last_said(); took.push(t.elapsed().as_secs_f64() * 1000.0); println!("   {text}{}\n     => {w}", if other.is_empty() { String::new() } else { format!("  ~  {other}") }) } }
+    }
+    took.sort_by(f64::total_cmp); if !took.is_empty() { println!("translation of a phrase {:.0} ms, at most {:.0}", took[took.len() / 2], took[took.len() - 1]) } Ok(())
+}
+
 /// Makes a recording of a text: --lab say file.txt voice out.wav
 fn say(file: &str, who: &str, out: &str) -> Res<()> {
     let t = Instant::now(); let mut a = vec![]; let text = std::fs::read_to_string(file)?; let lines = text.lines().filter(|l| !l.trim().is_empty());
+    if who == "mix" { // the user's Russian with [English] words in the middle of it, every line in a file of its own: out_00.wav
+        let (h, m) = (Maker::new(), Mouth::english()?); let quiet = |a: &[f32]| -> Vec<f32> { let on = |x: &f32| x.abs() > 0.01; let (i, j) = (a.iter().position(on).unwrap_or(0), a.iter().rposition(on).unwrap_or(0)); a[i.saturating_sub(400)..(j + 700).min(a.len())].to_vec() };
+        for (i, l) in lines.enumerate() { let mut a = vec![0.0; 6400]; for (k, p) in l.split(['[', ']']).enumerate() { if !p.chars().any(char::is_alphanumeric) { continue }
+            if k % 2 == 1 { let e = m.say(p, 16, 1.0); h.own(&e, m.rate, false, &mut |p| a.extend(quiet(&wav::rate(&p, 48000, 16000)))); } else { h.text(p.trim(), false, &mut |p| a.extend(quiet(&wav::rate(&p, 48000, 16000))))?; } }
+            a.extend(vec![0.0; 16000]); wav::write(&format!("{out}_{i:02}.wav"), &[&a], 16000)?; } return Ok(());
+    }
     if who == "ru" { let h = Maker::new(); for l in lines { h.text(l, false, &mut |p| a.extend(wav::rate(&p, 48000, 16000)))?; a.extend(vec![0.0; 16000 * 4 / 10]); } }
     else if who == "spare" { let m = Mouth::plain_russian()?; for l in lines { a.extend(wav::rate(&m.say(l, 0, 1.0), m.rate, 16000)); } }
     else { let m = Mouth::english()?; for l in lines { a.extend(wav::rate(&m.say(l, who.parse().unwrap_or(16), 1.12), m.rate, 16000)); a.extend(vec![0.0; 3200]); } }
@@ -84,9 +105,9 @@ fn hear(file: &str, mine: bool, speed: f64) -> Res<()> {
     std::thread::spawn(move || { for c in a.chunks(320) { s.feed(c.to_vec()); std::thread::sleep(std::time::Duration::from_secs_f64(0.02 / speed)); } for _ in 0..100 { s.feed(vec![0.0; 320]); std::thread::sleep(std::time::Duration::from_secs_f64(0.02 / speed)); } std::thread::sleep(std::time::Duration::from_millis(500)); });
     let (mut lag, mut last) = (vec![], String::new());
     for x in rx { match x {
-        News::Grow { id, speaker, text, heard } => { lag.push(now() - heard); println!("{:6.2} [{id}] {speaker} +{:.2} {text}", now() - start, now() - heard); last = text; }
+        News::Grow { id, speaker, text, heard, .. } => { lag.push(now() - heard); println!("{:6.2} [{id}] {speaker} +{:.2} {text}", now() - start, now() - heard); last = text; }
         News::Done { id, speaker, text, heard, .. } => { let keep = last.split(' ').zip(text.split(' ')).take_while(|(a, b)| key(a) == key(b)).count(); let g = last.split(' ').count(); println!("{:6.2} [{id}] {speaker} DONE +{:.2} {text}{}", now() - start, now() - heard, if keep < g && !last.is_empty() { format!("   <<< {} words changed", g - keep) } else { String::new() }); last.clear(); }
-        News::Same { from, into } => println!("same {from} {into}"), News::Live(_) => {} News::Gone(id) => println!("{:6.2} [{id}] GONE", now() - start),
+        News::Same { from, into } => println!("same {from} {into}"), News::Sound(k) => println!("{:6.2} SOUND {k}", now() - start), News::Live(_) => {} News::Gone(id) => println!("{:6.2} [{id}] GONE", now() - start),
     } }
     lag.sort_by(f64::total_cmp); println!("{:.1} s; words known after {:.2} s, 90% {:.2} s", n as f64 / 16000.0, lag[lag.len() / 2], lag[lag.len() * 9 / 10]); Ok(())
 }
@@ -97,9 +118,9 @@ fn flow(at: &str, file: &str, mine: bool, out: &str, most: f64) -> Res<()> {
     let maker = Arc::new(Maker::new()); let lags: Arc<std::sync::Mutex<Vec<f64>>> = Default::default(); let l = lags.clone(); let zero = Arc::new(std::sync::OnceLock::new()); let z: Arc<std::sync::OnceLock<f64>> = zero.clone();
     let voice = Voice::new(maker.clone(), if mine { Kind::English(Mouth::english()?) } else { Kind::Russian }, move |t| match t { Told::Start(id, t, ago) => { lock(&l).push(ago); println!("{:6.2} [{id}] voice +{ago:.2} {t}", now() - z.get().copied().unwrap_or(0.0)) } Told::Trouble(t) => println!("!! {t}"), Told::Skipped(i) => println!("skipped {i}"), _ => {} });
     if mine { maker.own(&vec![0.01; 12000], 24000, false, &mut |_| {}); } else { voice.turn(true); }
-    let (tx, rx) = crossbeam_channel::unbounded(); let s = Speech::new(mine, tx)?; let (show, shown) = crossbeam_channel::unbounded();
+    let (tx, rx) = crossbeam_channel::unbounded(); let s = Speech::new(mine, tx)?; if mine && var("LT_SECOND").is_none_or(|v| v != "0") { let e = Arc::new(crate::sherpa::Ear::new(crate::sherpa::Kind::World)?); s.second(move || Some(e.clone())) } let (show, shown) = crossbeam_channel::unbounded();
     let f = Flow::new(Chain::new(llm, mine), Some(voice.clone()), show, || false); voice.push(0, "", true, 0.0); while !voice.loaded() { std::thread::sleep(std::time::Duration::from_millis(50)) }
-    let feed = f.sender(); std::thread::spawn(move || for n in rx { match n { News::Grow { id, speaker, text, heard } => { let _ = feed.send(Job { id, who: format!("Speaker {speaker}"), text, heard, done: false, ready: None, gone: false }); } News::Done { id, speaker, text, heard, .. } => { let _ = feed.send(Job { id, who: format!("Speaker {speaker}"), text, heard, done: true, ready: None, gone: false }); } _ => {} } });
+    let feed = f.sender(); std::thread::spawn(move || for n in rx { match n { News::Grow { id, speaker, text, heard, other } => { let _ = feed.send(Job { id, who: format!("Speaker {speaker}"), text, other, heard, done: false, ready: None, gone: false }); } News::Done { id, speaker, text, heard, other, .. } => { let _ = feed.send(Job { id, who: format!("Speaker {speaker}"), text, other, heard, done: true, ready: None, gone: false }); } _ => {} } });
     let start = Instant::now(); let _ = zero.set(now()); let mut rec: Vec<f32> = vec![]; let mut i = 0; let mut b = [0f32; 480]; let tail = 12.0;
     while start.elapsed().as_secs_f64() < long + tail {
         let t = start.elapsed().as_secs_f64(); let due = ((t * 16000.0) as usize).min(a.len() + (tail * 16000.0) as usize); while i + 320 <= due { s.feed(if i + 320 <= a.len() { a[i..i + 320].to_vec() } else { vec![0.0; 320] }); i += 320; }
@@ -245,4 +266,30 @@ fn all(en: &str, ru: &str, long: f64) -> Res<()> {
     });
     let n = |r: &crossbeam_channel::Receiver<News>| r.try_iter().filter(|n| matches!(n, News::Done { .. })).count(); println!("phrases heard: {} and {}", n(&r1), n(&r2)); let g = lock(&slow); for (w, v) in [("Russian voice", &g.0), ("English voice", &g.1)] { println!("{w}: {} times, {:.0} ms on average, {:.0} at most", v.len(), v.iter().sum::<f64>() / v.len() as f64 * 1000.0, v.iter().fold(0.0f64, |a, &b| a.max(b)) * 1000.0) }
     crate::child::trim_self(); std::thread::sleep(std::time::Duration::from_secs(2)); mem("after rest"); Ok(())
+}
+
+/// What sounds there are in the recordings of a folder (or in one), window by window.
+/// Song or talk: --lab music <dir or file> <window s> [speech.wav, how loud the music is under it]
+fn music(p: &str, win: f64, speech: &str, under: f32) -> Res<()> {
+    let n = crate::sounds::Nose::new()?; let path = std::path::Path::new(p); let mut all: Vec<_> = if path.is_dir() { std::fs::read_dir(path)?.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "wav")).collect() } else { vec![path.to_path_buf()] }; all.sort();
+    let level = |a: &[f32]| (a.iter().map(|x| x * x).sum::<f32>() / a.len().max(1) as f32).sqrt(); let load = |f: &str| -> Res<Vec<f32>> { let (a, r) = wav::read(f)?; Ok(wav::rate(&a, r, 16000)) };
+    let talk = if speech.is_empty() { vec![] } else { load(speech)? }; let mut at = 0; let w = (win * 16000.0) as usize; let (mut t, mut k) = (0.0, 0);
+    for f in all { let a = load(&f.to_string_lossy())?; let mut i = 0; while i + w <= a.len() {
+        let mut b = a[i..i + w].to_vec(); if !talk.is_empty() { if at + w > talk.len() { at = 0 } let s = &talk[at..at + w]; at += w; let g = under * level(s) / level(&b).max(1e-5); for (x, y) in b.iter_mut().zip(s) { *x = *x * g + y } }
+        let c = Instant::now(); let r = n.tune(&b); t += c.elapsed().as_secs_f64(); k += 1; if let Some(r) = r { println!("{:.2} {:.2} {:.2} {} {:.1}", r.sing, r.music, r.talk, f.file_stem().unwrap_or_default().to_string_lossy(), i as f64 / 16000.0) } i += w / 2;
+    } } eprintln!("{k} looks, {:.0} ms each", t * 1000.0 / k.max(1) as f64); Ok(())
+}
+fn sounds(p: &str, win: f64, ear: bool) -> Res<()> {
+    let n = crate::sounds::Nose::new()?; let ear = if ear { Some(crate::sherpa::Ear::new(crate::sherpa::Kind::World)?) } else { None }; let path = std::path::Path::new(p); let mut all: Vec<_> = if path.is_dir() { std::fs::read_dir(path)?.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "wav")).collect() } else { vec![path.to_path_buf()] }; all.sort();
+    let (mut cost, mut k) = (0.0, 0);
+    for f in all {
+        let (a, r) = wav::read(&f.to_string_lossy())?; let a = wav::rate(&a, r, 16000); println!("== {} {}", f.file_name().unwrap_or_default().to_string_lossy(), ear.as_ref().map_or(String::new(), |e| format!("ear: {}", e.text(&a))));
+        let (w, step) = ((win * 16000.0) as usize, (win * 8000.0) as usize); let mut i = 0;
+        while i + w / 2 < a.len() {
+            let b = &a[i..(i + w).min(a.len())]; let top = b.iter().fold(0f32, |m, x| m.max(x.abs()));
+            if top > 0.01 { let t = Instant::now(); let v = n.smell(b, 5); cost += t.elapsed().as_secs_f64(); k += 1; println!("  {:.1} {}", i as f64 / 16000.0, v.iter().filter(|x| x.1 > 0.08).map(|(n, p)| format!("{n} {p:.2}")).collect::<Vec<_>>().join(" | ")) }
+            i += step;
+        }
+    }
+    println!("{k} looks, {:.1} ms each", cost * 1000.0 / k.max(1) as f64); Ok(())
 }

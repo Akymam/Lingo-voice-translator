@@ -8,6 +8,7 @@ use std::{collections::{HashSet, VecDeque}, sync::{Arc, LazyLock}};
 pub const HEAR: &str = include_str!("rules_hear.txt");
 pub const SPEAK: &str = include_str!("rules_speak.txt");
 
+static SEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bsex|секс").unwrap());
 struct Past { id: i64, who: String, src: String, said: String, at: f64 }
 
 /// A word of the translation that has not been said yet.
@@ -18,7 +19,7 @@ pub struct Word { pub text: String, pub p: f32, /** The previous look had the sa
 #[derive(Default)]
 struct Open { id: i64, said: String, begun: bool, next: Vec<Word>, src: String, who: String, heard: usize, spoken_for: usize, done: bool, whole: bool, /** The words so far are a finished sentence and it has got quiet. */ closed: bool, /** The beginning of the sentence, if it was counted as another phrase: its words and what was said. */ pre: Option<(String, String)> }
 
-pub struct Chain { llm: Arc<Llm>, mine: bool, pub topic: String, past: VecDeque<Past>, open: Open, carry: Option<(String, String, f64)> }
+pub struct Chain { llm: Arc<Llm>, mine: bool, pub topic: String, /** My phrase as the other recogniser has heard it: it knows English. */ pub other: String, past: VecDeque<Past>, open: Open, carry: Option<(String, String, f64)> }
 
 fn count(s: &str) -> usize { s.split_whitespace().count() }
 const HOLD: &[char] = &['.', '!', '?', '…', ',', ';', ':', '—', '-', ' '];
@@ -27,7 +28,7 @@ static LEAN: LazyLock<HashSet<&str>> = LazyLock::new(|| "и,а,но,или,чт�
 static LATIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[a-z]{2,}\b").unwrap());
 
 impl Chain {
-    pub fn new(llm: Arc<Llm>, mine: bool) -> Self { Chain { llm, mine, topic: String::new(), past: VecDeque::new(), open: Open::default(), carry: None } }
+    pub fn new(llm: Arc<Llm>, mine: bool) -> Self { Chain { llm, mine, topic: String::new(), other: String::new(), past: VecDeque::new(), open: Open::default(), carry: None } }
     pub fn plan(&self) -> String { format!("{} /{}", self.open.said, self.open.next.iter().map(|w| format!("{}[{:.0}{}]", w.text, w.p * 100.0, if w.agreed { "+" } else { "" })).collect::<String>()) }
     pub fn mine(&self) -> bool { self.mine }
     /// Nothing of this phrase has been said yet.
@@ -66,6 +67,7 @@ impl Chain {
         u += if done { "Он говорит (фраза закончена):\n" } else { "Он говорит (ещё не договорил):\n" };
         if !self.mine { u += who; u += ": " }
         u += src.trim(); if !done { u += " …" }
+        if self.mine && !self.other.is_empty() { u += &format!("\nВторое распознавание: {}", self.other); if !done { u += " …" } }
         u + note
     }
 
@@ -89,6 +91,9 @@ impl Chain {
                     if !done { w.truncate(i) } // more words will make it clearer
                     else if turn == 0 { note = "\n\n(Скажи это обычным спокойным языком, без грубых слов, только существующими русскими словами.)"; continue; }
                 }
+            }
+            else if let Some(i) = w.iter().position(|x| SEX.is_match(&x.text)) && !SEX.is_match(src) && !SEX.is_match(&self.other) { // "сделать фикс" was heard wrong
+                if !end { w.truncate(i) } else if turn == 0 { self.other.clear(); note = "\n\n(Одно английское слово расслышано неверно, скорее всего это fix.)"; continue; }
             }
             let old = std::mem::take(&mut self.open.next);
             for (i, x) in w.iter_mut().enumerate() { x.agreed = old.get(i).is_some_and(|y| key(&y.text) == key(&x.text)) && (i == 0 || old[..i].iter().all(|y| !y.text.is_empty())); }

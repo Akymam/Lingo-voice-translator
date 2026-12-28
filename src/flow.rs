@@ -4,7 +4,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::{collections::VecDeque, sync::{Arc, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
 
 /// The phrase as it is known at this moment. `ready`: its translation comes from elsewhere, nothing to think about.
-pub struct Job { pub id: i64, pub who: String, pub text: String, pub heard: f64, pub done: bool, pub ready: Option<String>, /** not needed after all */ pub gone: bool }
+pub struct Job { pub id: i64, pub who: String, pub text: String, /** the same from the other recogniser */ pub other: String, pub heard: f64, pub done: bool, pub ready: Option<String>, /** not needed after all */ pub gone: bool }
 
 pub enum Show {
     /// The translation: what has been decided, and how it is probably going on.
@@ -44,7 +44,7 @@ fn run(mut chain: Chain, voice: Option<Arc<Voice>>, show: Sender<Show>, rx: Rece
         for m in first.into_iter().chain(rx.try_iter()) { match m {
             In::Job(j) if j.gone => if let Some(i) = q.iter().position(|n| n.j.id == j.id) { let n = q.remove(i).unwrap(); if n.early && let Some(v) = &voice { v.push(n.j.id, "", true, n.j.heard) } if chain.text_of(n.j.id) { chain.drop_open() } },
             In::Job(j) => match q.iter_mut().find(|n| n.j.id == j.id) {
-                Some(n) => { let (heard, keep) = (n.j.heard, n.j.text.clone()); n.j = j; if n.j.text.is_empty() { n.j.text = keep; n.j.heard = heard } n.fresh = true; n.closed = false }
+                Some(n) => { let (heard, keep, other) = (n.j.heard, n.j.text.clone(), n.j.other.clone()); n.j = j; if n.j.text.is_empty() { n.j.text = keep; n.j.other = other; n.j.heard = heard } n.fresh = true; n.closed = false }
                 None => if !j.text.is_empty() { q.push_back(Now { j, fresh: true, began: now(), russian: false, early: false, closed: false }) }
             },
             In::Topic(t) => chain.topic = t, In::Fix(id, t) => chain.fix(id, &t), In::Clear => { chain.clear(); q.clear() } In::Stop => return,
@@ -62,7 +62,7 @@ fn run(mut chain: Chain, voice: Option<Arc<Voice>>, show: Sender<Show>, rx: Rece
         // a finished sentence and nearly nothing left to listen to: say the rest without waiting for the pause to be long enough
         let closed = !n.j.done && !n.closed && n.j.text.ends_with(['.', '?', '!']) && !n.j.text.ends_with("..") && on.is_some_and(|v| v.hungry() > -0.5);
         if closed || n.fresh && (n.j.done || chain.is_new(n.j.id) || on.is_none_or(|v| v.hungry() > -1.7)) {
-            n.fresh = false; let t = now(); if n.j.done && on.is_none() { chain.again(n.j.id) } n.closed = closed; let mut r = chain.look_at(n.j.id, &n.j.who, &n.j.text, n.j.done, closed);
+            n.fresh = false; let t = now(); if n.j.done && on.is_none() { chain.again(n.j.id) } n.closed = closed; chain.other = n.j.other.clone(); let mut r = chain.look_at(n.j.id, &n.j.who, &n.j.text, n.j.done, closed);
             if r.is_err() && n.j.done && need() { r = chain.look_at(n.j.id, &n.j.who, &n.j.text, true, closed) } // no phrase may be lost
             trace(|| format!("look {:.0} ms, heard {:.2} s ago, hungry {:.1}: {} => {}", (now() - t) * 1000.0, now() - n.j.heard, on.map_or(0.0, |v| v.hungry()), n.j.text, chain.plan()));
             if let Err(e) = r {

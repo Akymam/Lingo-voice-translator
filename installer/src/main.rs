@@ -55,7 +55,7 @@ fn main() {
     let hello = if gone { "Программа и её модели будут удалены. Сохранённые разговоры останутся.".to_string() } else { format!("Переводит на русский живую речь из Discord, игр и видео. Всё работает прямо на этом компьютере.\n\n{}На диске займёт {}.", if load > 0 { format!("Скачается {}. ", gb(load)) } else { String::new() }, gb(l.whole + 1_300_000_000)) };
     if gone { w.set_head("Удаление Lingo".into()); w.set_choice(false); w.set_go("Удалить".into()); w.set_folder(near.display().to_string().into()); } else {
         w.set_folder(system::place(l.whole).display().to_string().into());
-        w.set_warning(match system::card() { Some(g) if g > 11.0 => String::new(), Some(g) => format!("У видеокарты {g:.0} ГБ памяти, а для перевода нужно от 12. Он может не запуститься."), None => "Не нашёл видеокарту NVIDIA. Без неё перевод на этом компьютере работать не будет.".into() }.into());
+        w.set_warning(match system::card() { Some(g) if g > 11.0 => String::new(), Some(g) => { let _ = g; "Если перевод не запустится, включи в настройках Lingo «Переводить через интернет»: видеокарта тогда почти не нужна.".into() }, None => "Не нашёл видеокарту NVIDIA. Включи в настройках Lingo «Переводить через интернет»: переводить будет Gemini.".into() }.into());
     }
     w.set_text(hello.as_str().into()); let go = w.get_go();
     { let k = w.as_weak(); w.on_choose(move || { let w = k.unwrap(); if let Some(p) = system::choose(Path::new(w.get_folder().as_str())) { let full = fs::read_dir(&p).is_ok_and(|mut d| d.next().is_some()) && !p.join(LISTED).exists() || p.parent().is_none(); w.set_folder(if full { p.join("Lingo") } else { p }.display().to_string().into()) } }); }

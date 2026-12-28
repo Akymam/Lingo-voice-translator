@@ -11,7 +11,7 @@ impl Phrase { fn answer(&mut self, b: Option<Better>) -> bool { match self.then.
 impl Drop for Phrase { fn drop(&mut self) { self.answer(None); } }
 
 const TURNS: u32 = 40; const CHARS: usize = 14000;
-static TRIVIAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\W*((yeah|yes|yep|yup|no|nope|okay|ok|right|sure|mhm|mm-?hmm|uh-?huh|thanks|thank you|hello|hi|hey|bye|cool|nice|great|oui|non|ouais|merci|bonjour|salut|voilà|d'accord)\W*){1,3}$").unwrap());
+static TRIVIAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\W*((yeah|yes|yep|yup|no|nope|okay|ok|right|sure|mhm|mm-?hmm|uh-?huh|thanks|thank you|hello|hi|hey|bye|cool|nice|great|oui|non|ouais|merci|bonjour|salut|voilà|d'accord|wow|whoa|woah|ouch|ow|oops|whoops|oups|eww?|yuck|beurk|ugh|phew|ouf|aww+|yay|hooray|hourra|shh+|chut|yikes|aïe|aha|brr+|lol|mdr)\W*){1,3}$").unwrap());
 
 #[derive(Default)] struct Talk { wait: VecDeque<Phrase>, talk: VecDeque<String>, quiet: Vec<String>, topic: String, fresh: bool, kind: String, name: &'static str, rest: f64, stop: Arc<AtomicBool>, bell: Option<Sender<()>> }
 pub struct Assist { mine: bool, t: Mutex<Talk>, switch: Mutex<()>, ear: Mutex<Option<Arc<Ear>>>, connecting: AtomicBool, healthy: AtomicBool, /** Nobody else translates: every phrase is wanted. */ pub only: AtomicBool, state: Box<dyn Fn(String, bool) + Send + Sync>, behind: Box<dyn Fn() -> f64 + Send + Sync> }
@@ -30,6 +30,9 @@ impl Assist {
     pub fn topic(&self, t: &str) { let mut g = lock(&self.t); if g.topic != t.trim() { g.topic = t.trim().into(); g.fresh = true } }
     /// Another recogniser's opinion, instead of the usual second one.
     pub fn ear(&self, e: Option<Arc<Ear>>) { *lock(&self.ear) = e }
+
+    /// The second recogniser, if it is in memory now.
+    pub fn second(&self) -> Option<Arc<Ear>> { lock(&self.ear).clone() }
 
     fn rules(&self) -> String {
         let r = if self.mine { include_str!("rules_mine_ai.txt") } else { include_str!("rules_old.txt") }.replace("Выведи только перевод последней реплики.", ""); let topic = lock(&self.t).topic.clone();

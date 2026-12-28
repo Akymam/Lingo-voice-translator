@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/icon.png" width="96" alt=""></p>
-<h1 align="center">Lingo</h1>
-<p align="center">Переводит живую речь на русский прямо во время разговора: Discord, игры, видео, созвоны.<br>Работает на твоём компьютере, без подписок и без интернета.</p>
+<h1 align="center">Lingo: голосовой переводчик в реальном времени</h1>
+<p align="center">Переводит живую речь на русский прямо во время разговора: Discord, игры, видео, созвоны.<br>А тебя, когда ты говоришь по-русски, слышат по-английски.<br>Работает на твоём компьютере, бесплатно и без подписок.</p>
 <p align="center"><b><a href="../../releases/latest">Скачать установщик</a></b> · <a href="#in-english">In English</a></p>
 
 <p align="center"><img src="docs/window.png" width="420" alt="Окно Lingo: перевод разговора в Discord"></p>
@@ -13,24 +13,20 @@
 - **Различает людей.** Реплики разных собеседников помечены разными цветами, им можно дать имена. Тех, кто говорит по-русски, программа пропускает.
 - **Говорит за тебя по-английски.** Ты говоришь в микрофон по-русски, а в выбранной программе слышно английский. Остальные слышат твой обычный голос: например, в игре английский, а в Discord русский.
 - **Сохраняет разговор** в текстовый файл, если попросить.
-- **Уступает место.** Рядом с игрой или тяжёлой программой Lingo сам освобождает видеопамять, если подключён Gemini (это по желанию, см. ниже).
+- **Понимает смешанную речь.** «Окей, я сделал fix и залил update»: английские слова внутри русской фразы тоже попадают в перевод.
+- **Пропускает музыку.** Песни не переводит, а разговор под музыку переводит.
+- **Уступает место игре.** Рядом с тяжёлой программой Lingo может освободить видеокарту (это по желанию, см. [ниже](#gemini-если-захочется)).
 
 ## Что нужно
 
-| | Минимум | Чтобы было комфортно |
-|---|---|---|
-| Система | Windows 10 или 11, 64 бита | то же |
-| Видеокарта | NVIDIA RTX 20-й серии или новее, **12 ГБ видеопамяти** (занимает около 9 ГБ), свежий драйвер | 16 ГБ рядом с лёгкой игрой, 24 ГБ рядом с тяжёлой |
-| Процессор | 6 ядер | 8 ядер и больше |
-| Оперативная память | 16 ГБ (программа занимает 1,5–2 ГБ во время разговора) | 32 ГБ |
-| Место на диске | 12 ГБ, на время установки 15 ГБ | то же |
+Windows 10 или 11, наушники и место на диске: модели скачиваются один раз при установке, размер установщик покажет сам.
 
-Проверено на одном компьютере: RTX 3090, Core i7-12700K, 32 ГБ. Остальное это оценка: на картах послабее перевод может отставать, когда говорят сразу двое. Без видеокарты NVIDIA программа не проверялась.
+Настраивать ничего не нужно. Если перевод идёт медленно или видеокарта занята игрой, включи в настройках «Переводить через интернет», и она останется почти свободной.
 
 ## Как установить
 
 1. Открой [страницу с последней версией](../../releases/latest) и скачай **Lingo-Setup.exe**.
-2. Запусти его и нажми «Установить». Остальное он скачает сам (около 9,3 ГБ). Если интернет пропадёт, загрузка продолжится с того же места.
+2. Запусти его и нажми «Установить». Остальное он скачает сам. Если интернет пропадёт, загрузка продолжится с того же места.
 3. Windows может показать синее окно «Система Windows защитила ваш компьютер», потому что у установщика нет платной подписи. Нажми «Подробнее», затем «Выполнить в любом случае».
 
 Права администратора не нужны. Удалить Lingo можно там же, где и другие программы: Параметры → Приложения.
@@ -54,7 +50,7 @@
 
 Lingo полностью работает сам. Можно дополнительно подключить Gemini по бесплатному ключу Google: он сверяет перевод со смыслом всего разговора. Тогда **текст** разговора уходит в Google, звук не уходит никуда.
 
-**Если видеопамять нужна игре,** включи в настройках «Переводить через интернет». Тогда переводит только Gemini, а Lingo занимает около 0,2 ГБ видеопамяти вместо 9. Взамен перевод приходит после конца фразы, на пару секунд позже, и без интернета или при исчерпанном лимите ключа переводить будет некому. По умолчанию галочка выключена.
+**Если видеокарта нужна игре,** включи в настройках «Переводить через интернет». Тогда переводит только Gemini, а видеокарта почти свободна. Взамен перевод приходит после конца фразы, на пару секунд позже, и без интернета или при исчерпанном лимите ключа переводить будет некому. По умолчанию галочка выключена.
 
 ## Приватность
 
@@ -68,7 +64,8 @@ Lingo полностью работает сам. Можно дополните�
 - Слова своей профессии или другой игры пока добавляются только в коде: списки лежат в [src/terms](src/terms), формат описан в первых строках.
 - С других языков, кроме английского и французского, программа не переводит.
 - Если говорят сразу несколько человек или очень громко играет музыка, часть слов теряется.
-- На видеокартах AMD и Intel программа не проверялась и, скорее всего, не заработает.
+- Английское слово внутри русской фразы иногда слышится неверно, особенно если сказано слитно с соседними.
+- Перевод на самом компьютере рассчитан на видеокарты NVIDIA. С другими программа не проверялась: попробуй «Переводить через интернет».
 
 ## Собрать самому
 
@@ -97,16 +94,15 @@ Lingo говорит голосом своего автора. Это часть
 
 ## In English
 
-Lingo translates live speech into Russian while people are still talking: Discord, games, videos, calls. It listens to the sound of one program, recognises English and French, shows Russian subtitles and can read them aloud. It also works the other way: you speak Russian into your microphone and the program you chose gets English, while the others keep your real voice (its microphone must be set to "Default"; needs a virtual microphone such as [VB-CABLE](https://vb-audio.com/Cable/)).
+**Lingo is a real-time voice translator for Windows**: live subtitles and speech-to-speech translation for Discord, games, videos and calls, while people are still talking.
 
-It knows the vocabulary of Unreal Engine and the names of the game Deadlock, and uses them only while the talk is about them.
+- **You hear and read Russian.** It listens to the sound of one program, recognises English and French speech, shows Russian subtitles and can read them aloud.
+- **They hear English.** You speak Russian into your microphone and the program you chose gets English, while the others keep your real voice (its microphone must be set to "Default"; needs a virtual microphone such as [VB-CABLE](https://vb-audio.com/Cable/)). English words inside your Russian are kept.
+- **It knows** the vocabulary of Unreal Engine and the names of the game Deadlock, and uses them only while the talk is about them. Songs are skipped.
+- **Local and free.** Speech recognition, translation (Gemma 4 12B through llama.cpp) and voices run on your own computer. No account, no telemetry. The interface is in Russian.
 
-By default everything runs locally: speech recognition, translation (Gemma 4 12B through llama.cpp) and voices. No account, no telemetry. The interface is in Russian.
+**Need the video card for a game, or have none from NVIDIA?** Connect Gemini with your own Google key and turn on «Переводить через интернет» in the settings: the local model stays off the card, the text of the talk goes to Google, and the translation comes a couple of seconds later. Cards other than NVIDIA have not been tested.
 
-**Requirements:** Windows 10/11 x64, NVIDIA RTX 20 series or newer with 12 GB of video memory (16–24 GB next to a game), 6 CPU cores, 16 GB of RAM, 12 GB of disk space (15 GB while installing). Tested on one computer only: RTX 3090, Core i7-12700K, 32 GB.
-
-**Need the video memory for a game?** Connect Gemini with your own Google key and turn on «Переводить через интернет» in the settings: the local model stays off the card (about 0.2 GB instead of 9), the text of the talk goes to Google, and the translation comes a couple of seconds later.
-
-**Install:** download `Lingo-Setup.exe` from the [latest release](../../releases/latest) and run it; it downloads the rest (about 9.3 GB) and checks every file. The installer is not signed, so SmartScreen will ask: *More info → Run anyway*.
+**Install:** download `Lingo-Setup.exe` from the [latest release](../../releases/latest) and run it on Windows 10 or 11; it downloads the models and checks every file. The installer is not signed, so SmartScreen will ask: *More info → Run anyway*.
 
 **Licence:** the code is GPL-3.0; models and libraries keep their own licences, see [THIRD-PARTY.md](THIRD-PARTY.md). The Russian Silero voice is for **non-commercial use only**. The program speaks in its author's voice, which may be used only inside Lingo: [LICENSE-VOICE.md](LICENSE-VOICE.md).

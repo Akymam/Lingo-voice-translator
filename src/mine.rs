@@ -32,6 +32,7 @@ impl Mine {
         let (speech, mouth) = std::thread::scope(|s| { let a = s.spawn(|| Speech::new(true, tx).map(Arc::new)); let b = s.spawn(Mouth::english); s.spawn(|| { e.maker.own(&vec![0.01; 12000], 24000, false, &mut |_| {}); }); s.spawn(|| { e.ai.wait_connected(); let kind = e.ai.kind(); if !kind.is_empty() { self.ai.choose(&kind, false); } }); (a.join(), b.join()) });
         let (speech, mouth) = (speech.map_err(|_| "распознавание не запустилось")??, mouth.map_err(|_| "голос не запустился")??); speech.every(350); speech.short(!e.llm.up());
         self.ai.ear(e.speech().map(|s| s.s.ear.clone())); let w = self.e.clone();
+        { let w = self.e.clone(); speech.second(move || { let e = w.upgrade()?; e.ai.second().or_else(|| e.speech().map(|s| s.s.ear.clone())) }); }
         let voice = Voice::new(e.maker.clone(), Kind::English(mouth), move |t| if let Some(e) = w.upgrade() { match t { Told::Loaded => {} Told::Start(id, t, ago) => { trace(|| format!("to the others +{ago:.2} {t}")); e.tell(Ev::MineSpoken(id, false)) } Told::End(id) | Told::Skipped(id) => e.tell(Ev::MineSpoken(id, true)), Told::Trouble(t) => log(t) } });
         let flow = Flow::new(Chain::new(e.llm.clone(), true), Some(voice.clone()), show, { let w = self.e.clone(); move || w.upgrade().is_some_and(|e| e.here("my phrase was cut").is_ok()) }); flow.topic(&e.topic());
         let r = Arc::new(Run { stop: Arc::new(AtomicBool::new(false)), voice, flow, cable, speech });
@@ -96,23 +97,24 @@ fn words(e: Weak<Engine>, r: &Run, news: crossbeam_channel::Receiver<News>) {
     }); (tx.clone(), tx) };
     for n in news {
         let Some(e) = e.upgrade() else { return }; if r.stop.load(SeqCst) { return }
-        let (id, text, heard, audio) = match n { News::Live(t) => { e.tell(Ev::MineLive(t)); continue } News::Grow { id, text, heard, .. } => (id, text, heard, None), News::Done { id, text, heard, audio, .. } => (id, text, heard, Some(audio)), News::Same { .. } | News::Gone(_) => continue }; let done = audio.is_some();
+        let (id, text, heard, audio, other) = match n { News::Live(t) => { e.tell(Ev::MineLive(t)); continue } News::Grow { id, text, heard, other, .. } => (id, text, heard, None, other), News::Done { id, text, heard, audio, other, .. } => (id, text, heard, Some(audio), other), News::Same { .. } | News::Gone(_) | News::Sound(_) => continue }; let done = audio.is_some();
         // The words are the ones that Lingo is reading aloud at this moment: the microphone has heard the translation.
         if e.mine.own.strength.load(Relaxed) > 0 && e.voice.on() {
             let n = text.split(' ').count(); let aloud = !e.voice.out.empty() || now() - e.voice.out.silent_since() < 1.5; if echo.contains(&id) { continue }
-            if e.voice.saying(&text, heard - n as f64 * 0.4 - 1.0, heard) { trace(|| format!("echo: {text}")); echo.insert(id); e.tell(Ev::MineDrop(id)); let _ = jobs.send((Job { id, who: String::new(), text, heard, done: true, ready: Some(String::new()), gone: false }, None)); continue }
+            if e.voice.saying(&text, heard - n as f64 * 0.4 - 1.0, heard) { trace(|| format!("echo: {text}")); echo.insert(id); e.tell(Ev::MineDrop(id)); let _ = jobs.send((Job { id, who: String::new(), text, other, heard, done: true, ready: Some(String::new()), gone: false }, None)); continue }
             if aloud && !done && n < 4 { continue } // too early to tell
         }
+        let src = text; let text = crate::sounds::strip(&src).0; if text.is_empty() && !src.is_empty() { if done { e.tell(Ev::MineDrop(id)); let _ = wait.send((Job { id, who: String::new(), text, other, heard, done, ready: None, gone: true }, None)); } continue }
         if !e.llm.up() { if !done { continue } } else if text.is_empty() && !done { continue }
         let mut answer = None;
         if done && !text.is_empty() {
-            e.ai.note(format!("# Я (по-русски): {text}")); e.tell(Ev::MineSrc { id, text: text.clone() });
+            e.ai.note(format!("# Я (по-русски): {text}")); e.tell(Ev::MineSrc { id, text: src.clone() });
             if !e.llm.up() && quick_english(&text).is_none() { // the local model has made room for another program
                 let (tx, rx) = crossbeam_channel::bounded(1); e.mine.ai.improve(Phrase { id, who: "Me".into(), src: text.clone(), said: String::new(), audio: audio.clone(), then: Some(Box::new(move |b| { let _ = tx.send(b); })) });
                 answer = Some(rx);
             } else if let Some(a) = audio { lock(&e.mine_audio).insert(id, a); }
-        } else if !text.is_empty() { e.tell(Ev::MineSrc { id, text: text.clone() }) }
-        let _ = wait.send((Job { id, who: "Me".into(), text, heard, done, ready: None, gone: false }, answer));
+        } else if !text.is_empty() { e.tell(Ev::MineSrc { id, text: src.clone() }) }
+        let _ = wait.send((Job { id, who: "Me".into(), text, other, heard, done, ready: None, gone: false }, answer));
     }
 }
 fn shown_loop(e: Weak<Engine>, shown: crossbeam_channel::Receiver<Show>) {
