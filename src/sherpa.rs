@@ -1,6 +1,6 @@
 //! Safe wrappers of the speech library: recognition, pauses, voice prints, simple voices. Everything runs on the processor.
-use crate::{ffi::*, quiet::fast, util::*};
-use std::{ffi::{CStr, CString, c_int}, path::Path, sync::Mutex};
+use crate::{ffi::*, ort::{In, Net, On}, quiet::{fast, there}, util::*};
+use std::{ffi::{CStr, CString, c_int}, path::Path, sync::{Arc, Mutex}};
 
 /// Keeps the strings alive while the library reads its settings.
 #[derive(Default)] struct Keep(Vec<CString>);
@@ -110,24 +110,24 @@ impl Drop for Prints { fn drop(&mut self) { unsafe { SherpaOnnxDestroySpeakerEmb
 pub fn norm(v: &[f32]) -> Vec<f32> { let k = 1.0 / (v.iter().map(|x| x * x).sum::<f32>().sqrt() + 1e-9); v.iter().map(|x| x * k).collect() }
 
 /// A ready-made voice: clean English for the user's microphone, or the simple Russian one for emergencies.
-pub struct Mouth { p: *const Tts, one: Mutex<()>, pub rate: usize }
+pub struct Mouth { p: *const Tts, tail: Option<Arc<Tail>>, pub rate: usize }
 unsafe impl Send for Mouth {} unsafe impl Sync for Mouth {}
 impl Mouth {
     fn make(k: Keep, mut c: OfflineTtsConfig, provider: Str) -> Res<Mouth> {
         c.model.num_threads = var("LT_THREADS").and_then(|v| v.parse().ok()).unwrap_or(4); c.model.provider = provider; c.max_num_sentences = 1; if c.silence_scale == 0.0 { c.silence_scale = 0.2 }
-        unsafe { let p = SherpaOnnxCreateOfflineTts(&c); drop(k); if p.is_null() { return Err("Голос не запустился".into()); } Ok(Mouth { p, one: Mutex::new(()), rate: SherpaOnnxOfflineTtsSampleRate(p) as usize }) }
+        unsafe { let p = SherpaOnnxCreateOfflineTts(&c); drop(k); if p.is_null() { return Err("Голос не запустился".into()); } Ok(Mouth { p, tail: None, rate: SherpaOnnxOfflineTtsSampleRate(p) as usize }) }
     }
-    pub fn english() -> Res<Mouth> {
+    /// Which voice, how fast, its usual height and loudness; for English and French.
+    pub const MINE: [(i32, f32, f32, f32); 2] = [(16, 1.12, 115.5, 0.13), (30, 1.15, 218.0, 0.13)];
+    /// One model for both; how the letters are read is chosen when it is loaded.
+    /// It is cut in two (lab/split_voice.py): the front reads the words and plans the melody in 20 ms on the processor, the tail makes the sound of
+    /// that plan, which is nearly all of the work, on the video card. Without the two halves the whole one is used.
+    pub fn mine(fr: bool, tail: Option<Arc<Tail>>) -> Res<Mouth> {
         crate::quiet::apply();
         let d = ROOT.join("models/my/voice"); let mut k = Keep::default(); let mut c: OfflineTtsConfig = blank(); let q = &mut c.model.kokoro;
-        q.model = k.p(fast(&d.join("model.onnx"), true)); q.voices = k.p(d.join("voices.bin")); q.tokens = k.p(d.join("tokens.txt")); q.data_dir = k.p(d.join("espeak-ng-data")); q.lexicon = k.p(d.join("lexicon-us-en.txt")); q.length_scale = 1.0;
-        let cpu = k.s("cpu"); Self::make(k, c, cpu)
-    }
-    /// A French voice, only to check that French is understood.
-    pub fn french() -> Res<Mouth> {
-        crate::quiet::apply(); let d = ROOT.join("models/my/voice"); let mut k = Keep::default(); let mut c: OfflineTtsConfig = blank(); let q = &mut c.model.kokoro;
-        q.model = k.p(fast(&d.join("model.onnx"), true)); q.voices = k.p(d.join("voices.bin")); q.tokens = k.p(d.join("tokens.txt")); q.data_dir = k.p(d.join("espeak-ng-data")); q.lang = k.s("fr"); q.length_scale = 1.0;
-        let cpu = k.s("cpu"); Self::make(k, c, cpu)
+        q.model = k.p(fast(&d.join(if tail.is_some() { "front.onnx" } else { "model.onnx" }), true)); q.voices = k.p(d.join("voices.bin")); q.tokens = k.p(d.join("tokens.txt")); q.data_dir = k.p(d.join("espeak-ng-data")); if fr { q.lang = k.s("fr") } else { q.lexicon = k.p(d.join("lexicon-us-en.txt")) } q.length_scale = 1.0;
+        if tail.is_some() { c.silence_scale = 1.0 } // a plan must come out as it is
+        let cpu = k.s("cpu"); let mut m = Self::make(k, c, cpu)?; m.tail = tail; Ok(m)
     }
     /// The simple voice for emergencies is not in every copy.
     pub fn spare() -> bool { ROOT.join("models/tts").is_dir() }
@@ -139,10 +139,37 @@ impl Mouth {
         let cpu = k.s("cpu"); Self::make(k, c, cpu)
     }
     pub fn say(&self, t: &str, who: i32, speed: f32) -> Vec<f32> { unsafe {
-        let _g = lock(&self.one); let c = CString::new(t.replace('\0', " ")).unwrap();
+        let c = CString::new(t.replace('\0', " ")).unwrap();
         let a = SherpaOnnxOfflineTtsGenerate(self.p, c.as_ptr(), who, speed); if a.is_null() { return vec![]; }
         let r = if (*a).samples.is_null() { vec![] } else { std::slice::from_raw_parts((*a).samples, (*a).n as usize).to_vec() };
-        SherpaOnnxDestroyOfflineTtsGeneratedAudio(a); r
+        SherpaOnnxDestroyOfflineTtsGeneratedAudio(a); match &self.tail { Some(t) => t.sound(&r, self.rate), None => r }
     } }
+}
+/// The heavy half of the clean voice. English and French share it.
+pub struct Tail { net: Mutex<(Net, On)> }
+impl Tail {
+    pub fn there() -> bool { let d = ROOT.join("models/my/voice"); there(&d.join("front.onnx")) && d.join("tail.onnx").exists() }
+    fn open(on: On) -> Res<Net> { Net::new(&ROOT.join("models/my/voice/tail.onnx"), "asr f0 n s", "audio", on, &[]) }
+    pub fn new() -> Res<Tail> {
+        if var("LT_CARD").as_deref() != Some("0") { match Self::open(On::Card) { Ok(n) => return Ok(Tail { net: Mutex::new((n, On::Card)) }), Err(e) => log(format!("clean voice without the video card: {e}")) } }
+        Ok(Tail { net: Mutex::new((Self::open(On::Processor(4))?, On::Processor(4))) })
+    }
+    /// A plan is one row of numbers: how many steps n, the sounds 512 * n, the melody 2 * n, the loudness 2 * n, the speaker 128. Several sentences follow each other.
+    fn sound(&self, mut p: &[f32], rate: usize) -> Vec<f32> {
+        let mut r = vec![];
+        while p.len() > 129 {
+            let n = p[0] as usize; if n == 0 || p.len() < 129 + n * 516 { log(format!("clean voice: an odd plan, {} for {n}", p.len())); break } let k = n as i64; let s = 1 + n * 516;
+            let v = [In::F(&p[1..1 + n * 512], &[1, 512, k]), In::F(&p[1 + n * 512..1 + n * 514], &[1, k * 2]), In::F(&p[1 + n * 514..s], &[1, k * 2]), In::F(&p[s..s + 128], &[1, 128])];
+            let mut g = lock(&self.net); let mut a = g.0.run(&v);
+            if let Err(e) = &a && g.1 == On::Card { log(format!("clean voice on the video card: {e}")); match Self::open(On::Processor(4)) { Ok(n) => { *g = (n, On::Processor(4)); a = g.0.run(&v) } Err(e) => log(format!("clean voice: {e}")) } }
+            drop(g); match a { Ok(mut a) => r.extend(a.remove(0)), Err(e) => log(format!("clean voice: {e}")) } p = &p[s + 128..];
+        }
+        pauses(&r, rate)
+    }
+}
+/// Leaves a fifth of every silence longer than 0.2 s, as the speech library does.
+fn pauses(a: &[f32], rate: usize) -> Vec<f32> {
+    let mut r = Vec::with_capacity(a.len()); let mut i = 0;
+    while i < a.len() { let still = a[i].abs() <= 0.01; let n = a[i..].iter().position(|x| (x.abs() <= 0.01) != still).unwrap_or(a.len() - i); r.extend_from_slice(&a[i..i + if still && n * 5 >= rate { n / 5 } else { n }]); i += n } r
 }
 impl Drop for Mouth { fn drop(&mut self) { unsafe { SherpaOnnxDestroyOfflineTts(self.p) } } }

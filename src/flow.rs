@@ -11,7 +11,7 @@ pub enum Show {
     Text { id: i64, said: String, next: String, done: bool, src: String, who: String, /** it came from elsewhere */ ready: bool, /** some of it was said before the phrase was over */ early: bool },
     Trouble(String),
 }
-enum In { Job(Job), Topic(String), Fix(i64, String), Clear, Stop }
+enum In { Job(Job), Topic(String), Fix(i64, String), French(bool), Clear, Stop }
 
 pub struct Flow { tx: Sender<In>, jobs: Sender<Job>, at_work: Arc<AtomicBool> }
 impl Flow {
@@ -28,6 +28,8 @@ impl Flow {
     pub fn topic(&self, t: &str) { let _ = self.tx.send(In::Topic(t.into())); }
     /// A better translation of a finished phrase: the following ones go on from the right meaning.
     pub fn fix(&self, id: i64, t: &str) { let _ = self.tx.send(In::Fix(id, t.into())); }
+    /// From the next phrase on I am translated into French (or English again).
+    pub fn french(&self, on: bool) { let _ = self.tx.send(In::French(on)); }
     pub fn clear(&self) { let _ = self.tx.send(In::Clear); }
 }
 impl Drop for Flow { fn drop(&mut self) { let _ = self.tx.send(In::Stop); } }
@@ -35,7 +37,7 @@ impl Drop for Flow { fn drop(&mut self) { let _ = self.tx.send(In::Stop); } }
 struct Now { j: Job, fresh: bool, began: f64, russian: bool, early: bool, closed: bool }
 
 fn run(mut chain: Chain, voice: Option<Arc<Voice>>, show: Sender<Show>, rx: Receiver<In>, at_work: &AtomicBool, need: impl Fn() -> bool) {
-    let mut q: VecDeque<Now> = VecDeque::new(); let mine = chain.mine();
+    let mut q: VecDeque<Now> = VecDeque::new(); let mine = chain.mine(); let mut french = chain.fr;
     let text = |n: &Now, said: String, next: String, done: bool| { let _ = show.send(Show::Text { id: n.j.id, said, next, done, src: n.j.text.clone(), who: n.j.who.clone(), ready: n.j.ready.is_some(), early: n.early }); };
     loop {
         at_work.store(!q.is_empty(), SeqCst);
@@ -47,20 +49,22 @@ fn run(mut chain: Chain, voice: Option<Arc<Voice>>, show: Sender<Show>, rx: Rece
                 Some(n) => { let (heard, keep, other) = (n.j.heard, n.j.text.clone(), n.j.other.clone()); n.j = j; if n.j.text.is_empty() { n.j.text = keep; n.j.other = other; n.j.heard = heard } n.fresh = true; n.closed = false }
                 None => if !j.text.is_empty() { q.push_back(Now { j, fresh: true, began: now(), russian: false, early: false, closed: false }) }
             },
-            In::Topic(t) => chain.topic = t, In::Fix(id, t) => chain.fix(id, &t), In::Clear => { chain.clear(); q.clear() } In::Stop => return,
+            In::Topic(t) => chain.topic = t, In::Fix(id, t) => chain.fix(id, &t), In::French(on) => french = on, In::Clear => { chain.clear(); q.clear() } In::Stop => return,
         } }
+        if french != chain.fr && q.front().is_none_or(|n| !n.early && chain.is_new(n.j.id)) { chain.french(french); if let Some(v) = &voice { v.speak_french(french) } } // never in the middle of a phrase
         at_work.store(!q.is_empty(), SeqCst); let Some(n) = q.front_mut() else { continue };
         let on = voice.as_ref().filter(|v| v.on()); if let Some(v) = on { v.out.open(!n.j.done); }
         if !mine && !n.russian && language(&n.j.text) == "RU" && chain.text().0.is_empty() { n.russian = true } // nothing to translate
-        if let Some(t) = if n.russian { Some(n.j.text.clone()) } else if n.j.done && chain.is_new(n.j.id) { n.j.ready.clone().or_else(|| if mine { quick_english(&n.j.text) } else { quick(&n.j.text) }) } else { None } {
+        if let Some(t) = if n.russian { Some(n.j.text.clone()) } else if n.j.done && chain.is_new(n.j.id) { n.j.ready.clone().or_else(|| if mine { quick_mine(&n.j.text, chain.fr) } else { quick(&n.j.text) }) } else { None } {
             if n.fresh { text(n, t.clone(), String::new(), n.j.done); n.fresh = false }
             if n.j.done { if let Some(v) = on && !n.russian { v.push(n.j.id, &t, true, n.j.heard) } if !n.russian { chain.suppose(n.j.id, &n.j.who, &n.j.text, &t) } q.pop_front(); }
             continue;
         }
         if n.fresh && n.j.done && let Some(v) = on && chain.passes_on(n.j.id, &n.j.text) { trace(|| format!("goes on in the next phrase: {}", n.j.text)); v.push(n.j.id, "", true, n.j.heard); text(n, chain.last_said(), String::new(), true); q.pop_front(); continue }
+        let mut looked = false;
         // While there is a lot to listen to, there is no hurry to think: more will be said by then.
         // a finished sentence and nearly nothing left to listen to: say the rest without waiting for the pause to be long enough
-        let closed = !n.j.done && !n.closed && n.j.text.ends_with(['.', '?', '!']) && !n.j.text.ends_with("..") && on.is_some_and(|v| v.hungry() > -0.5);
+        let closed = !n.j.done && !n.closed && n.j.text.ends_with(['.', '?', '!']) && !n.j.text.ends_with("..") && on.is_some_and(|v| v.hungry() > -0.5) && (!mine || now() - n.j.heard > 0.7); // the recogniser likes to put a mark after every word: for my speech only if nothing followed
         if closed || n.fresh && (n.j.done || chain.is_new(n.j.id) || on.is_none_or(|v| v.hungry() > -1.7)) {
             n.fresh = false; let t = now(); if n.j.done && on.is_none() { chain.again(n.j.id) } n.closed = closed; chain.other = n.j.other.clone(); let mut r = chain.look_at(n.j.id, &n.j.who, &n.j.text, n.j.done, closed);
             if r.is_err() && n.j.done && need() { r = chain.look_at(n.j.id, &n.j.who, &n.j.text, true, closed) } // no phrase may be lost
@@ -68,7 +72,7 @@ fn run(mut chain: Chain, voice: Option<Arc<Voice>>, show: Sender<Show>, rx: Rece
             if let Err(e) = r {
                 log(format!("chain: {e}")); if n.j.done { let _ = show.send(Show::Trouble(e.to_string())); text(n, "(не удалось перевести)".into(), String::new(), true); chain.drop_open(); if let Some(v) = on { v.push(n.j.id, "", true, n.j.heard) } q.pop_front(); } continue;
             }
-            let (a, b) = chain.text(); text(n, a, b, false);
+            let (a, b) = chain.text(); text(n, a, b, false); looked = true;
         }
         // how long the listener has been waiting: not longer than this phrase exists
         let hungry = match on { Some(v) => v.hungry().min(now() - n.began), None => -0.5 };
@@ -77,6 +81,7 @@ fn run(mut chain: Chain, voice: Option<Arc<Voice>>, show: Sender<Show>, rx: Rece
             if !done { n.early = true } if let Some(v) = on { v.push(n.j.id, &new, done, n.j.heard) }
             let (a, b) = if done { (chain.last_said(), String::new()) } else { chain.text() }; text(n, a, b, done);
         }
+        if mine && looked && !done && let Some(v) = on { let t = chain.likely(); if !t.is_empty() { v.ahead(&t) } }
         if done { q.pop_front(); }
     }
 }

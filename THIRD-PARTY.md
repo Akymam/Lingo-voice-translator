@@ -13,7 +13,7 @@
 | [Silero TTS v5](https://github.com/snakers4/silero-models), голос xenia | русский голос | Silero Team | **CC BY-NC-SA 4.0, только некоммерческое использование** |
 | [Silero Stress](https://github.com/snakers4/silero-stress) | ударения | Silero Team | MIT |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | где в звуке есть речь | Silero Team | MIT |
-| [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) | английский голос | hexgrad | Apache 2.0 |
+| [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) | английский и французский голос; файл модели разделён на две части, веса не изменены | hexgrad | Apache 2.0 |
 | [RVC](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) и его [модели](https://huggingface.co/lj1995/VoiceConversionWebUI) (HuBERT, RMVPE) | превращает чистую речь в голос автора | RVC-Project | MIT |
 | [CAM++](https://github.com/modelscope/3D-Speaker) | кто говорит | 3D-Speaker | Apache 2.0 |
 | [CMUdict](https://github.com/cmusphinx/cmudict) | как читаются английские слова | Carnegie Mellon University | BSD |

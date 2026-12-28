@@ -72,8 +72,9 @@ pub fn quick(s: &str) -> Option<String> {
         Some(ru) => if m[0].starts_with(char::is_uppercase) { first_up(ru) } else { ru.to_string() }, None => { all = false; String::new() } }).into_owned();
     (all && r.chars().any(char::is_alphabetic)).then_some(r)
 }
+static BACK_FR: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| map("да=oui;ага=ouais;угу=mm-hmm;нет=non;не=non;окей=ok;ок=ok;ладно=d'accord;хорошо=d'accord;привет=salut;пока=salut;спасибо=merci;круто=super;понял=compris;понятно=d'accord;конечно=bien sûr;точно=exactement;алло=allô;извини=désolé;давай=allez;ого=waouh;вау=waouh;ой=oups;ай=aïe;фу=beurk;уф=ouf;ура=youpi;тсс=chut"));
 /// The same for one short Russian word.
-pub fn quick_english(s: &str) -> Option<String> {
+pub fn quick_mine(s: &str, fr: bool) -> Option<String> {
     let t = s.trim(); let w = t.trim_matches(['.', '!', ',', '…']).to_lowercase();
-    BACK.get(w.as_str()).map(|en| first_up(en) + if t.ends_with('!') { "!" } else { "." })
+    (if fr { &BACK_FR } else { &BACK }).get(w.as_str()).map(|en| first_up(en) + if t.ends_with('!') { "!" } else { "." })
 }

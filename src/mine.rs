@@ -1,40 +1,48 @@
-//! The user speaks Russian, the others hear English in the user's own voice:
+//! The user speaks Russian, the others hear English or French in the user's own voice:
 //! real microphone -> recognition -> translation, a few words at a time -> English voice -> the user's timbre -> virtual microphone.
-use crate::{assist::*, audio::*, chain::*, engine::*, flow::*, own::Own, sherpa::Mouth, speech::*, util::*, voice::*, words::quick_english};
+use crate::{assist::*, audio::*, chain::*, engine::*, flow::*, own::Own, speech::*, util::*, voice::*, words::quick_mine};
 use std::{collections::HashSet, sync::{Arc, Mutex, Weak, atomic::{AtomicBool, Ordering::*}}, time::Duration};
 
 struct Run { stop: Arc<AtomicBool>, voice: Arc<Voice>, flow: Flow, cable: Cable, speech: Arc<Speech> }
-pub struct Mine { pub e: Weak<Engine>, run: Mutex<Option<Arc<Run>>>, switch: Mutex<()>, pub own: Arc<Own>, pub ai: Arc<Assist>, /** For tests: a recording instead of the microphone; Windows' own choice of microphone is left alone. */ instead: Option<String>, /** The only program that hears English. */ to: Mutex<String> }
+pub struct Mine { pub e: Weak<Engine>, run: Mutex<Option<Arc<Run>>>, switch: Mutex<()>, pub own: Arc<Own>, pub ai: Arc<Assist>, /** For tests: a recording instead of the microphone; Windows' own choice of microphone is left alone. */ instead: Option<String>, /** The only program that hears English. */ to: Mutex<String>, /** French instead of English. */ fr: AtomicBool }
 
 const IDLE: &str = "Включено, говори по-русски";
+/// What the others hear, as the first word of a sentence and in "французский голос".
+pub fn tongue(fr: bool) -> (&'static str, &'static str) { if fr { ("Французский", "французский") } else { ("Английский", "английский") } }
 
 impl Mine {
-    pub fn new(e: Weak<Engine>) -> Mine { Mine { e, run: Mutex::new(None), switch: Mutex::new(()), own: Arc::new(Own::new()), ai: Assist::new(true, |t, bad| if bad { log(format!("my AI: {t}")) }, || 0.0), instead: var("LT_MIC"), to: Mutex::new(ALL.into()) } }
+    pub fn new(e: Weak<Engine>) -> Mine { Mine { e, run: Mutex::new(None), switch: Mutex::new(()), own: Arc::new(Own::new()), ai: Assist::new(true, |t, bad| if bad { log(format!("my AI: {t}")) }, || 0.0), instead: var("LT_MIC"), to: Mutex::new(ALL.into()), fr: AtomicBool::new(false) } }
     /// Who is to hear English: one program, or ALL. The others go on hearing the real microphone.
     pub fn aim(&self, key: &str) { *lock(&self.to) = key.into() }
+    /// French or English. While I am being translated, the voice for it is loaded first and the old language goes on meanwhile: not for the window's thread.
+    pub fn french(&self, on: bool) -> Res<()> {
+        self.fr.store(on, SeqCst); let _one = lock(&self.switch); let on = self.fr.load(SeqCst); self.ai.french(on); // the last choice counts
+        let Some(r) = lock(&self.run).clone() else { return Ok(()) }; r.voice.prepare(on)?; r.flow.french(on); Ok(())
+    }
+    pub fn is_french(&self) -> bool { self.fr.load(SeqCst) }
     /// Windows' choice of microphones is changed; in tests only when asked.
     fn gives(&self) -> bool { self.instead.is_none() || var("LT_ROUTE").is_some() }
     /// The local model is away: the phrases must be shorter, their translation begins only after the end.
     pub fn short(&self, on: bool) { if let Some(r) = &*lock(&self.run) { r.speech.short(on) } }
     pub fn on(&self) -> bool { lock(&self.run).is_some() }
     pub fn at_work(&self) -> bool { lock(&self.run).as_ref().is_some_and(|r| r.flow.at_work()) }
-    fn installed() -> bool { ROOT.join("models/my/ear/tokens.txt").exists() && crate::quiet::there(&ROOT.join("models/my/voice/model.onnx")) }
+    fn installed() -> bool { ROOT.join("models/my/ear/tokens.txt").exists() && (crate::sherpa::Tail::there() || crate::quiet::there(&ROOT.join("models/my/voice/model.onnx"))) }
     pub fn topic(&self, t: &str) { self.ai.topic(t); if let Some(r) = &*lock(&self.run) { r.flow.topic(t) } }
     pub fn clear(&self) { self.ai.clear(); if let Some(r) = &*lock(&self.run) { r.flow.clear() } }
 
     /// Takes seconds: not for the window's thread.
     pub fn turn_on(&self) -> Res<()> {
         let _one = lock(&self.switch); if self.on() { return Ok(()) } let e = self.e.upgrade().ok_or("")?;
-        if !Self::installed() { return Err("Не хватает файлов для английского голоса".into()); }
+        if !Self::installed() { return Err("Не хватает файлов для голоса".into()); }
         crate::say::genuine()?; let cable = cable().ok_or("Не нашёл виртуальный микрофон. Нужна программа MagicMic или VB-Cable")?; let mic = if self.instead.is_none() { real_mic().ok_or("Не нашёл твой микрофон")? } else { String::new() };
-        e.tell(Ev::MineState("Готовлю английский голос…".into(), false));
+        let fr = self.fr.load(SeqCst); self.ai.french(fr); e.tell(Ev::MineState(format!("Готовлю {} голос…", tongue(fr).1), false));
         let (tx, news) = crossbeam_channel::unbounded(); let (show, shown) = crossbeam_channel::unbounded();
-        let (speech, mouth) = std::thread::scope(|s| { let a = s.spawn(|| Speech::new(true, tx).map(Arc::new)); let b = s.spawn(Mouth::english); s.spawn(|| { e.maker.own(&vec![0.01; 12000], 24000, false, &mut |_| {}); }); s.spawn(|| { e.ai.wait_connected(); let kind = e.ai.kind(); if !kind.is_empty() { self.ai.choose(&kind, false); } }); (a.join(), b.join()) });
+        let (speech, mouth) = std::thread::scope(|s| { let a = s.spawn(|| Speech::new(true, tx).map(Arc::new)); let b = s.spawn(move || Tongues::new(fr)); s.spawn(|| { e.maker.own(&vec![0.01; 12000], 24000, false, None, &mut |_| {}); }); s.spawn(|| { e.ai.wait_connected(); let kind = e.ai.kind(); if !kind.is_empty() { self.ai.choose(&kind, false); } }); (a.join(), b.join()) });
         let (speech, mouth) = (speech.map_err(|_| "распознавание не запустилось")??, mouth.map_err(|_| "голос не запустился")??); speech.every(350); speech.short(!e.llm.up());
         self.ai.ear(e.speech().map(|s| s.s.ear.clone())); let w = self.e.clone();
         { let w = self.e.clone(); speech.second(move || { let e = w.upgrade()?; e.ai.second().or_else(|| e.speech().map(|s| s.s.ear.clone())) }); }
-        let voice = Voice::new(e.maker.clone(), Kind::English(mouth), move |t| if let Some(e) = w.upgrade() { match t { Told::Loaded => {} Told::Start(id, t, ago) => { trace(|| format!("to the others +{ago:.2} {t}")); e.tell(Ev::MineSpoken(id, false)) } Told::End(id) | Told::Skipped(id) => e.tell(Ev::MineSpoken(id, true)), Told::Trouble(t) => log(t) } });
-        let flow = Flow::new(Chain::new(e.llm.clone(), true), Some(voice.clone()), show, { let w = self.e.clone(); move || w.upgrade().is_some_and(|e| e.here("my phrase was cut").is_ok()) }); flow.topic(&e.topic());
+        let voice = Voice::new(e.maker.clone(), Kind::Mine(mouth), move |t| if let Some(e) = w.upgrade() { match t { Told::Loaded => {} Told::Start(id, t, ago) => { trace(|| format!("to the others +{ago:.2} {t}")); e.tell(Ev::MineSpoken(id, false)) } Told::End(id) | Told::Skipped(id) => e.tell(Ev::MineSpoken(id, true)), Told::Trouble(t) => log(t) } });
+        let flow = Flow::new({ let mut c = Chain::new(e.llm.clone(), true); c.fr = fr; c }, Some(voice.clone()), show, { let w = self.e.clone(); move || w.upgrade().is_some_and(|e| e.here("my phrase was cut").is_ok()) }); flow.topic(&e.topic());
         let r = Arc::new(Run { stop: Arc::new(AtomicBool::new(false)), voice, flow, cable, speech });
         let go = |name: &str, f: fn(&Engine, &Run, &str), a: String| { let (r, w) = (r.clone(), self.e.clone()); std::thread::Builder::new().name(name.into()).spawn(move || if let Some(e) = w.upgrade() { f(&e, &r, &a) }).unwrap(); };
         go("virtual microphone", play_loop, String::new()); go("microphone", listen_loop, self.instead.clone().map(|f| format!("file:{f}")).unwrap_or(mic)); go("who listens", who_listens, String::new());
@@ -59,12 +67,12 @@ fn stop(r: &Run) { r.stop.store(true, SeqCst); r.voice.stop(); }
 
 /// Gives the virtual microphone to the chosen program, also when it is started or chosen later, and shows who really takes it, so that nobody talks into the void.
 fn who_listens(e: &Engine, r: &Run, _: &str) {
-    let (mut was, mut to, mut n, mut bad) = (IDLE.to_string(), lock(&e.mine.to).clone(), 0, 0);
+    let (mut was, mut to, mut n, mut bad) = (IDLE.to_string(), lock(&e.mine.to).clone(), 0, 0); let mut french = e.mine.fr.load(SeqCst);
     while !r.stop.load(SeqCst) {
-        std::thread::sleep(Duration::from_millis(400)); let key = lock(&e.mine.to).clone(); n += 1; if key == to && n % 5 != 0 { continue }
+        std::thread::sleep(Duration::from_millis(400)); let key = lock(&e.mine.to).clone(); n += 1; let fr = e.mine.fr.load(SeqCst); if key == to && n % 5 != 0 && fr == french { continue } if fr != french { french = fr; was.clear() } let who = tongue(fr).0;
         if e.mine.gives() && (key != ALL || key != to) { if r.stop.load(SeqCst) { return } match give(&key, r) { Ok(()) => bad = 0, Err(x) => { bad += 1; if bad == 3 { return e.mine.trouble(r, &x.to_string()) } } } } to = key;
         let mut l: Vec<String> = listeners(&r.cable.mic).into_iter().map(|n| title(if to != ALL && speaks_for(&n, &to) { &to } else { &n })).collect(); l.sort(); l.dedup();
-        let t = if !l.is_empty() { format!("{IDLE}. Английский слышат в {}", l.join(", ")) } else if to == ALL { format!("{IDLE}. Пока тебя никто не слушает") } else if WAITS.load(Relaxed) { format!("Включено. Жду, когда {} запустится и включит звук", title(&to)) } else { format!("{IDLE}. Английский услышат только в {}", title(&to)) };
+        let t = if !l.is_empty() { format!("{IDLE}. {who} слышат в {}", l.join(", ")) } else if to == ALL { format!("{IDLE}. Пока тебя никто не слушает") } else if WAITS.load(Relaxed) { format!("Включено. Жду, когда {} запустится и включит звук", title(&to)) } else { format!("{IDLE}. {who} услышат только в {}", title(&to)) };
         if t != was && !r.stop.load(SeqCst) { e.tell(Ev::MineState(t.clone(), false)); was = t }
     }
 }
@@ -73,10 +81,10 @@ fn listen_loop(e: &Engine, r: &Run, mic: &str) {
     let own = e.mine.own.clone(); let go = || !r.stop.load(SeqCst); let mut bad = 0;
     if let Some(f) = mic.strip_prefix("file:") { // a recording as if it were being said
         let Ok((a, rate)) = crate::wav::read(f) else { return log("no recording") }; let a = crate::wav::rate(&a, rate, 16000); let t = now(); let mut i = 0;
-        while go() { let w = if i + 320 <= a.len() { a[i..i + 320].to_vec() } else { vec![0.0; 320] }; crate::wav::tape(2, &w, false); r.speech.feed(own.pass(&w)); i += 320; let wait = t + i as f64 / 16000.0 - now(); if wait > 0.001 { std::thread::sleep(Duration::from_secs_f64(wait)) } } return;
+        while go() { let w = if i + 320 <= a.len() { a[i..i + 320].to_vec() } else { vec![0.0; 320] }; crate::wav::tape(2, &w, false); r.speech.every(r.voice.often()); r.speech.feed(own.pass(&w)); i += 320; let wait = t + i as f64 / 16000.0 - now(); if wait > 0.001 { std::thread::sleep(Duration::from_secs_f64(wait)) } } return;
     }
     while go() {
-        own.reset(); let mut any = false; let x = listen(mic, false, &mut |a| { any = true; let v = own.pass(a); crate::wav::tape(2, &v, false); if !v.is_empty() { r.speech.feed(v) } }, &mut |db| { own.mic_db(db); go() }); // Discord likes to change the volume by itself
+        own.reset(); let mut any = false; let x = listen(mic, false, &mut |a| { any = true; let v = own.pass(a); crate::wav::tape(2, &v, false); if !v.is_empty() { r.speech.every(r.voice.often()); r.speech.feed(v) } }, &mut |db| { own.mic_db(db); go() }); // Discord likes to change the volume by itself
         if any { bad = 0 } if let Err(x) = x && go() { log(format!("microphone: {x}")); bad += 1; if bad > 5 { return e.mine.trouble(r, "Микрофон не отвечает. Вернул всё как было"); } std::thread::sleep(Duration::from_millis(700)); }
     }
 }
@@ -109,7 +117,7 @@ fn words(e: Weak<Engine>, r: &Run, news: crossbeam_channel::Receiver<News>) {
         let mut answer = None;
         if done && !text.is_empty() {
             e.ai.note(format!("# Я (по-русски): {text}")); e.tell(Ev::MineSrc { id, text: src.clone() });
-            if !e.llm.up() && quick_english(&text).is_none() { // the local model has made room for another program
+            if !e.llm.up() && quick_mine(&text, e.mine.fr.load(SeqCst)).is_none() { // the local model has made room for another program
                 let (tx, rx) = crossbeam_channel::bounded(1); e.mine.ai.improve(Phrase { id, who: "Me".into(), src: text.clone(), said: String::new(), audio: audio.clone(), then: Some(Box::new(move |b| { let _ = tx.send(b); })) });
                 answer = Some(rx);
             } else if let Some(a) = audio { lock(&e.mine_audio).insert(id, a); }

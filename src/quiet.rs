@@ -58,9 +58,9 @@ pub fn fast(p: &Path, outside: bool) -> PathBuf {
 pub fn there(p: &Path) -> bool { fast(p, false).exists() }
 /// Prepares the models whose originals are there: --lab fast. After that the originals can go.
 pub fn prepare() -> Res<()> {
-    std::fs::create_dir_all(ROOT.join("models/fast"))?; let mut all: Vec<PathBuf> = ["my/ear/encoder.int8.onnx", "my/voice/model.onnx", "speaker/campplus.onnx", "voice/words.onnx", "voice/pitch.onnx", "voice/say.onnx", "voice/flow.onnx", "voice/homo.onnx", "voice/sound-cpu.onnx"].iter().map(|n| ROOT.join("models").join(n)).collect();
+    std::fs::create_dir_all(ROOT.join("models/fast"))?; let mut all: Vec<PathBuf> = ["my/ear/encoder.int8.onnx", "my/voice/model.onnx", "my/voice/front.onnx", "speaker/campplus.onnx", "voice/words.onnx", "voice/pitch.onnx", "voice/say.onnx", "voice/flow.onnx", "voice/homo.onnx", "voice/sound-cpu.onnx"].iter().map(|n| ROOT.join("models").join(n)).collect();
     for d in std::fs::read_dir(ROOT.join("models/asr"))?.flatten() { all.push(d.path().join("encoder.int8.onnx")) }
-    for p in all { let to = place(&p); if !p.exists() || to.with_extension("link").exists() { continue } let t = now(); crate::ort::prepare(&p, &to, !p.ends_with("voice/model.onnx"))?; // the English voice crashes when it is also packed
+    for p in all { let to = place(&p); if !p.exists() || to.with_extension("link").exists() { continue } let t = now(); crate::ort::prepare(&p, &to, !p.ends_with("voice/model.onnx") && !p.ends_with("voice/front.onnx"))?; // the English voice crashes when it is also packed
         std::fs::write(to.with_extension("link"), format!("{LINK}{}", to.file_name().unwrap_or_default().to_string_lossy()))?; println!("{} {:.1} s", to.display(), now() - t); } Ok(())
 }
 

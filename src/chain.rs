@@ -7,6 +7,7 @@ use std::{collections::{HashSet, VecDeque}, sync::{Arc, LazyLock}};
 
 pub const HEAR: &str = include_str!("rules_hear.txt");
 pub const SPEAK: &str = include_str!("rules_speak.txt");
+pub const SPEAK_FR: &str = include_str!("rules_speak_fr.txt");
 
 static SEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bsex|секс").unwrap());
 struct Past { id: i64, who: String, src: String, said: String, at: f64 }
@@ -19,16 +20,27 @@ pub struct Word { pub text: String, pub p: f32, /** The previous look had the sa
 #[derive(Default)]
 struct Open { id: i64, said: String, begun: bool, next: Vec<Word>, src: String, who: String, heard: usize, spoken_for: usize, done: bool, whole: bool, /** The words so far are a finished sentence and it has got quiet. */ closed: bool, /** The beginning of the sentence, if it was counted as another phrase: its words and what was said. */ pre: Option<(String, String)> }
 
-pub struct Chain { llm: Arc<Llm>, mine: bool, pub topic: String, /** My phrase as the other recogniser has heard it: it knows English. */ pub other: String, past: VecDeque<Past>, open: Open, carry: Option<(String, String, f64)> }
+pub struct Chain { llm: Arc<Llm>, mine: bool, /** I am translated into French, not English. */ pub fr: bool, pub topic: String, /** My phrase as the other recogniser has heard it: it knows English. */ pub other: String, past: VecDeque<Past>, open: Open, carry: Option<(String, String, f64)> }
 
 fn count(s: &str) -> usize { s.split_whitespace().count() }
 const HOLD: &[char] = &['.', '!', '?', '…', ',', ';', ':', '—', '-', ' '];
 /// A piece must not end with one of these: they belong to the next word.
 static LEAN: LazyLock<HashSet<&str>> = LazyLock::new(|| "и,а,но,или,что,чтобы,если,когда,где,в,во,на,с,со,к,ко,у,о,об,из,от,до,для,по,за,под,над,при,без,через,не,ни,как,то,же,бы,это,этот,эта,эти,этого,этой,мой,моя,твой,наш,ваш,его,её,их,там,так,уже,очень,просто,the,a,an,to,of,for,with,from,in,on,at,by,into,and,but,or,so,that,which,who,if,when,is,are,was,were,be,will,would,can,could,should,my,your,our,their,his,her,this,these,i,we,they,he,she,it,you,not,just,because,i'm,it's,we're,they're,he's,she's,don't,really,very,have,has".split(',').collect());
+static LEAN_FR: LazyLock<HashSet<&str>> = LazyLock::new(|| "le,la,les,un,une,des,du,de,au,aux,à,en,dans,sur,sous,pour,avec,sans,par,chez,vers,entre,et,ou,mais,donc,que,qui,quand,si,où,comme,parce,je,tu,il,elle,on,nous,vous,ils,elles,ne,me,te,se,y,ce,cet,cette,ces,mon,ma,mes,ton,ta,tes,son,sa,ses,notre,nos,votre,vos,leur,leurs,est,es,suis,sont,sommes,êtes,était,étais,ai,as,a,ont,avons,avez,avait,avais,va,vais,vas,vont,peux,peut,veux,veut,dois,doit,faut,c'est,j'ai,j'avais,j'étais,qu'il,qu'elle,qu'on,qu'ils,d'un,d'une,n'est,n'ai,n'a,t'as,t'es,il'y,très,trop,plus,moins,bien,tout,tous,toute,toutes,quel,quelle,quoi,plutôt,vraiment,juste,parce que".split(',').collect());
+/// "I yesterday ...": the verb has not been heard yet and the words are in a wrong order. Where it begins; from there on nothing is said until more is known.
+fn torn(said: &str, next: &[Word], fr: bool) -> Option<usize> {
+    let clean = |s: &str| s.trim_matches(HOLD).to_lowercase().replace('’', "'"); let mut w: Vec<String> = said.split_whitespace().rev().take(2).map(clean).collect(); w.reverse(); let old = w.len(); w.extend(next.iter().map(|x| clean(&x.text)));
+    let (who, time): (&[&str], &[&str]) = if fr { (&["je", "tu", "il", "elle", "on", "ils", "elles"], &["hier", "demain", "aujourd'hui", "maintenant", "toute", "tout", "ce", "cette", "la", "déjà", "toujours", "bientôt"]) } else { (&["i", "we", "he", "she", "they"], &["yesterday", "today", "tomorrow", "tonight", "now", "last", "this", "all", "every", "on", "in", "at", "for"]) };
+    (old.max(1)..w.len()).find(|&i| time.contains(&w[i].as_str()) && (who.contains(&w[i - 1].as_str()) || !fr && w[i - 1] == "you" && i > 1 && ["can", "could", "will", "would", "do", "did", "should"].contains(&w[i - 2].as_str()))).map(|i| (i - 1).max(old) - old)
+        .or_else(|| if fr { let verb = |s: &String| ["er", "ir", "re"].iter().any(|e| s.ends_with(e)); // "on doit tout ça refaire"
+            (old.max(1)..w.len()).find(|&i| ["tout", "ça", "tous", "toutes"].contains(&w[i].as_str()) && ["dois", "doit", "faut", "peux", "peut", "veux", "veut", "vais", "va", "vas", "peut", "voulais", "voulait", "faudrait"].contains(&w[i - 1].as_str()) && !w.get(i + 1).is_some_and(verb)).map(|i| i - old) } else { (old.max(1)..w.len()).find(|&i| ["yesterday", "today", "tomorrow", "tonight"].contains(&w[i].as_str()) && ["have", "has", "had", "need", "want"].contains(&w[i - 1].as_str())).map(|i| i - old) }) // "We have today a meeting"
+}
+/// Must not be the last word of a piece.
+pub fn leans(w: &str, fr: bool) -> bool { if fr { let w = w.replace('’', "'"); LEAN_FR.contains(w.as_str()) || w.starts_with("n'") || w.ends_with('\'') || w.ends_with("'y") || w.ends_with("'en") } else { LEAN.contains(w) } }
 static LATIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[a-z]{2,}\b").unwrap());
 
 impl Chain {
-    pub fn new(llm: Arc<Llm>, mine: bool) -> Self { Chain { llm, mine, topic: String::new(), other: String::new(), past: VecDeque::new(), open: Open::default(), carry: None } }
+    pub fn new(llm: Arc<Llm>, mine: bool) -> Self { Chain { llm, mine, fr: false, topic: String::new(), other: String::new(), past: VecDeque::new(), open: Open::default(), carry: None } }
     pub fn plan(&self) -> String { format!("{} /{}", self.open.said, self.open.next.iter().map(|w| format!("{}[{:.0}{}]", w.text, w.p * 100.0, if w.agreed { "+" } else { "" })).collect::<String>()) }
     pub fn mine(&self) -> bool { self.mine }
     /// Nothing of this phrase has been said yet.
@@ -50,7 +62,7 @@ impl Chain {
     pub fn clear(&mut self) { self.past.clear(); self.open = Open::default(); self.carry = None; }
 
     fn rules(&self) -> String {
-        let mut r = if self.mine { SPEAK } else { HEAR }.trim_end().to_string();
+        let mut r = if !self.mine { HEAR } else if self.fr { SPEAK_FR } else { SPEAK }.trim_end().to_string();
         if !self.topic.trim().is_empty() { r += &format!("\n\nПодсказка от пользователя: имена, термины и темы, которые могут встретиться. Используй её, только когда речь действительно об этом:\n{}", self.topic.trim()); }
         r
     }
@@ -110,8 +122,11 @@ impl Chain {
         if o.next.is_empty() { if o.done { self.keep(); } return String::new(); }
         let mut n = o.next.len(); let behind = o.heard.saturating_sub(o.spoken_for);
         if !o.done {
-            if hungry < -0.9 { return String::new(); }
-            let (alone, twice) = if hungry < 0.0 { (0.93, 0.7) } else if hungry < 0.4 { (0.9, 0.5) } else if hungry < 1.0 { (0.8, 0.35) } else if hungry < 1.8 { (0.6, 0.2) } else if hungry < 2.5 { (0.4, 0.1) } else { (0.2, 0.05) }; let (alone, twice) = if o.closed && hungry > -0.5 { (0.0, 0.0) } else { (alone, twice) };
+            if hungry < if self.mine { -0.6 } else { -0.9 } { return String::new(); } // my voice is made quicker, so it may wait longer for the right words
+            let (alone, twice) = if hungry < 0.0 { (0.93, 0.7) } else if hungry < 0.4 { (0.9, 0.5) } else if hungry < 1.0 { (0.8, 0.35) } else if hungry < 1.8 { (0.6, 0.2) } else if hungry < 2.5 { (0.4, 0.1) } else { (0.2, 0.05) };
+            // nobody corrects what I have said, so for my speech the words must be surer; the time for it is what the quicker voice has saved
+            let (alone, twice) = if !self.mine || hungry < 0.0 { (alone, twice) } else if hungry < 0.4 { (0.9, 0.62) } else if hungry < 1.0 { (0.85, 0.5) } else if hungry < 1.8 { (0.7, 0.35) } else if hungry < 2.5 { (0.5, 0.2) } else { (alone, twice) };
+            let (alone, twice) = if o.closed && hungry > -0.5 { (0.0, 0.0) } else { (alone, twice) };
             let (alone, twice) = if behind >= 9 { (if hungry < 0.4 { alone } else { 0.6f32.min(alone) }, 0.2f32.min(twice)) } else { (alone, twice) };
             // one doubtful word may open the way, the words after it have to be sure again
             let mut doubt = 0; n = 0;
@@ -120,7 +135,9 @@ impl Chain {
                 if !(w.p >= alone || w.agreed && w.p >= twice) { break }
                 n += 1;
             }
-            if !o.whole || n < o.next.len() { while n > 0 && LEAN.contains(o.next[n - 1].text.trim_matches(HOLD).to_lowercase().as_str()) { n -= 1 } }
+            if !o.whole || n < o.next.len() || self.mine && !o.closed { while n > 0 && leans(&o.next[n - 1].text.trim_matches(HOLD).to_lowercase(), self.fr) { n -= 1 } }
+            if self.mine && !o.closed && let Some(i) = torn(&o.said, &o.next[..n], self.fr) { n = i }
+            if self.mine && !o.closed && o.next.iter().enumerate().any(|(i, w)| i > 0 && i + 1 < o.next.len() && (w.text.contains("...") || w.text.contains('…')) && !w.text.trim_start().starts_with(char::is_alphabetic) || i + 1 < o.next.len() && (w.text.ends_with("...") || w.text.ends_with('…'))) { n = 0 } // it begins one thing and goes over to another: it does not know yet
             let piece: String = o.next[..n].iter().map(|w| w.text.as_str()).collect();
             if n == 0 || count(&piece) < 2 && chars(piece.trim()) < 9 && hungry < 0.7 { return String::new(); }
         }
@@ -133,6 +150,11 @@ impl Chain {
         if o.done { new = new.trim_end().into(); self.keep(); }
         new
     }
+
+    /// The words that will probably be said next; they are not decided yet.
+    pub fn likely(&self) -> String { let o = &self.open; if o.done { return String::new() } o.next.iter().take(9).take_while(|w| w.p >= 0.55 || w.agreed && w.p >= 0.35).map(|w| w.text.as_str()).collect::<String>().trim_matches(HOLD).into() }
+    /// I am translated into the other language from the next phrase on; what was said before does not help.
+    pub fn french(&mut self, on: bool) { if self.fr != on { self.fr = on; self.clear() } }
 
     /// For the screen: what has been said and how it is going to go on.
     pub fn text(&self) -> (String, String) { (self.open.said.clone(), self.open.next.iter().map(|w| w.text.as_str()).collect()) }
@@ -166,6 +188,7 @@ pub fn check(llm: &Llm, src: &str, said: &str) -> Option<String> {
 fn split(a: &Answer) -> Vec<Word> {
     let mut r: Vec<Word> = vec![]; let mut solid = false; // the last word has letters already
     for t in &a.toks {
+        let close = t.text.trim_start_matches([' ', '\u{a0}', '\u{202f}']); let t = &Tok { text: if close.starts_with(['?', '!', ';', ':']) { close.into() } else { t.text.clone() }, p: t.p }; // the French put a space there
         let lead = t.text.starts_with(' '); let mark = t.text.starts_with(|c: char| ",.!?;:…—".contains(c));
         if r.is_empty() || lead && solid || mark && solid { r.push(Word { text: String::new(), p: 1.0, agreed: false }); solid = false; }
         let w = r.last_mut().unwrap(); w.text += &t.text; w.p = w.p.min(t.p);

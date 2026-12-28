@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/icon.png" width="96" alt=""></p>
 <h1 align="center">Lingo: голосовой переводчик в реальном времени</h1>
-<p align="center">Переводит живую речь на русский прямо во время разговора: Discord, игры, видео, созвоны.<br>А тебя, когда ты говоришь по-русски, слышат по-английски.<br>Работает на твоём компьютере, бесплатно и без подписок.</p>
+<p align="center">Переводит живую речь на русский прямо во время разговора: Discord, игры, видео, созвоны.<br>А тебя, когда ты говоришь по-русски, слышат по-английски или по-французски.<br>Работает на твоём компьютере, бесплатно и без подписок.</p>
 <p align="center"><b><a href="../../releases/latest">Скачать установщик</a></b> · <a href="#in-english">In English</a></p>
 
 <p align="center"><img src="docs/window.png" width="420" alt="Окно Lingo: перевод разговора в Discord"></p>
@@ -11,7 +11,7 @@
 - **Переводит по смыслу.** Сленг, шутки и мат звучат так, как их сказал бы живой человек, а не дословно.
 - **Знает термины Unreal Engine и игры Deadlock.** «Draw calls» станут дроколлами, а «Haze» останется Хейз, даже если имя расслышалось неточно. Словарь включается сам, только когда разговор об этом: в обычной беседе level останется уровнем, а seven семёркой.
 - **Различает людей.** Реплики разных собеседников помечены разными цветами, им можно дать имена. Тех, кто говорит по-русски, программа пропускает.
-- **Говорит за тебя по-английски.** Ты говоришь в микрофон по-русски, а в выбранной программе слышно английский. Остальные слышат твой обычный голос: например, в игре английский, а в Discord русский.
+- **Говорит за тебя по-английски или по-французски.** Ты говоришь в микрофон по-русски, а в выбранной программе слышно перевод, почти следом за твоими словами. Язык переключается прямо во время разговора. Остальные слышат твой обычный голос: например, в игре английский, а в Discord русский.
 - **Сохраняет разговор** в текстовый файл, если попросить.
 - **Понимает смешанную речь.** «Окей, я сделал fix и залил update»: английские слова внутри русской фразы тоже попадают в перевод.
 - **Пропускает музыку.** Песни не переводит, а разговор под музыку переводит.
@@ -42,9 +42,9 @@ Windows 10 или 11, наушники и место на диске: модел
 2. Нажми «Начать». Субтитры появятся в окне, его можно держать поверх других.
 3. В «Настройках» включается озвучка, меняются размер текста и фон, туда же можно вписать имена друзей и названия игр, чтобы они переводились правильно.
 
-### Говорить по-английски
+### Говорить по-английски или по-французски
 
-Чтобы собеседники слышали перевод, нужен виртуальный микрофон. Подойдёт бесплатный [VB-CABLE](https://vb-audio.com/Cable/): поставь его и перезагрузи компьютер. Потом включи в Lingo «Говорить по-английски». Английский услышат только в программе, выбранной сверху, а с «Весь компьютер» во всех сразу. В настройках Discord или игры микрофон должен стоять «По умолчанию» (Default). Если программа не умеет брать микрофон по умолчанию, выбери в ней «CABLE Output» вручную.
+Чтобы собеседники слышали перевод, нужен виртуальный микрофон. Подойдёт бесплатный [VB-CABLE](https://vb-audio.com/Cable/): поставь его и перезагрузи компьютер. Потом включи в Lingo «Говорить по-английски», а ниже выбери язык: английский или французский. Перевод услышат только в программе, выбранной сверху, а с «Весь компьютер» во всех сразу. В настройках Discord или игры микрофон должен стоять «По умолчанию» (Default). Если программа не умеет брать микрофон по умолчанию, выбери в ней «CABLE Output» вручную.
 
 ### Gemini, если захочется
 
@@ -97,7 +97,7 @@ Lingo говорит голосом своего автора. Это часть
 **Lingo is a real-time voice translator for Windows**: live subtitles and speech-to-speech translation for Discord, games, videos and calls, while people are still talking.
 
 - **You hear and read Russian.** It listens to the sound of one program, recognises English and French speech, shows Russian subtitles and can read them aloud.
-- **They hear English.** You speak Russian into your microphone and the program you chose gets English, while the others keep your real voice (its microphone must be set to "Default"; needs a virtual microphone such as [VB-CABLE](https://vb-audio.com/Cable/)). English words inside your Russian are kept.
+- **They hear English or French.** You speak Russian into your microphone and the program you chose gets the translation almost right after your words; the language can be switched in the middle of a talk, while the others keep your real voice (its microphone must be set to "Default"; needs a virtual microphone such as [VB-CABLE](https://vb-audio.com/Cable/)). English words inside your Russian are kept.
 - **It knows** the vocabulary of Unreal Engine and the names of the game Deadlock, and uses them only while the talk is about them. Songs are skipped.
 - **Local and free.** Speech recognition, translation (Gemma 4 12B through llama.cpp) and voices run on your own computer. No account, no telemetry. The interface is in Russian.
 

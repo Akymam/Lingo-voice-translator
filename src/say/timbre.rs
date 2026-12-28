@@ -17,11 +17,12 @@ impl Timbre {
         let sound = Self::last(on).or_else(|e| { log(format!("voice on the video card: {e}")); on = p; Self::last(p) })?;
         Ok(Timbre { words: Net::new(&d.join("words.onnx"), "x", "h", p, &[])?, pitch: Net::new(&d.join("pitch.onnx"), "mel", "p", p, &[])?, flow: Net::new(&d.join("flow.onnx"), "h c z near back", "x", p, &[])?, sound: Mutex::new(sound), mel: Map::open(&d.join("mel.bin"))?, fft: RealFftPlanner::new().plan_fft_forward(1024), hann: (0..1024).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / 1024.0).cos()).collect(), on: Mutex::new(on) })
     }
-    pub fn turn(&self, a: &[f32], rate: usize) -> Res<Vec<f32>> {
+    /// `tone`: the usual height of the voice that speaks, if it is known. Short parts of one phrase then keep their melody instead of all being moved to the same height.
+    pub fn turn(&self, a: &[f32], rate: usize, tone: Option<f32>) -> Res<Vec<f32>> {
         let s = resample(a, rate, 16000); let long = s.len(); let mut x = vec![0f32; PAD]; x.extend(&s); x.resize(PAD + long + PAD + (160 - long % 160) % 160, 0.0);
         let (h, f) = std::thread::scope(|t| { let h = t.spawn(|| self.what(&x)); let f = self.height(&x); (h.join().unwrap_or_else(|_| Err("words".into())), f) }); let (h, mut f) = (h?, f?);
         let n = (h.len() / 768 * 2).min(f.len()).min(x.len() / 160); f.truncate(n);
-        let mut l: Vec<f32> = f.iter().filter(|v| **v > 1.0).map(|v| v.ln()).collect(); if !l.is_empty() { let k = (l.len() - 1) / 2; let m = *l.select_nth_unstable_by(k, f32::total_cmp).1; for v in &mut f { if *v > 1.0 { *v = ((v.ln() - m) * LIVELY + MIDDLE).exp() } } }
+        let mut l: Vec<f32> = f.iter().filter(|v| **v > 1.0).map(|v| v.ln()).collect(); if !l.is_empty() { let k = (l.len() - 1) / 2; let m = *l.select_nth_unstable_by(k, f32::total_cmp).1; trace(|| format!("tone {:.1}", m.exp())); let m = tone.map_or(m, |t| m + (t.ln() - m).clamp(-0.25, 0.25)); for v in &mut f { if *v > 1.0 { *v = ((v.ln() - m) * LIVELY + MIDDLE).exp() } } }
         let mel = |y: f32| 1127.0 * (1.0 + y / 700.0).ln(); let (lo, hi) = (mel(50.0), mel(1100.0)); let c: Vec<i64> = f.iter().map(|&v| { let c = mel(v); (if c > 0.0 { (c - lo) * 254.0 / (hi - lo) + 1.0 } else { c }).clamp(1.0, 255.0).round_ties_even() as i64 }).collect();
         let mut two = Vec::with_capacity(n * 768); for i in 0..n { two.extend_from_slice(&h[i / 2 * 768..(i / 2 + 1) * 768]) }
         let mut r = Rand(0x9E37_79B9_7F4A_7C15); let z: Vec<f32> = (0..192 * n).map(|_| r.normal()).collect(); let k = n as i64; let (near, back) = tables(k);

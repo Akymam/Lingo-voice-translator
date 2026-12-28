@@ -124,7 +124,7 @@ export component App inherits Window {
     in-out property <bool> settings; in-out property <bool> asking; in-out property <bool> need-key; in-out property <bool> list-open; in-out property <int> naming: -1; in-out property <string> old-name;
     in-out property <bool> speak; in-out property <bool> fly; in-out property <bool> online; in-out property <bool> show-src; in-out property <bool> pin; in-out property <int> volume; in-out property <int> letters; in-out property <int> back; in-out property <int> filter; in-out property <string> topic;
     in-out property <string> ai; in-out property <bool> ai-ready; in-out property <string> ai-line: "Перевожу сам, без интернета"; in-out property <int> ai-look; // 0 off, 1 connecting, 2 on, 3 trouble
-    in-out property <bool> talk; in-out property <bool> talk-ready; in-out property <string> talk-hint; in-out property <string> my-live;
+    in-out property <bool> talk; in-out property <bool> talk-ready; in-out property <bool> french; callback tongue(int); in-out property <string> talk-hint; in-out property <string> my-live;
     in property <string> speak-hint: "Читать перевод голосом автора Lingo";
     in property <float> glass: 1.0; in property <length> size: 18px;
     callback run(); callback pick(int); callback open-list(); callback changed-setting(); callback choose-ai(string); callback forget-ai(string); callback key-page(); callback key-ok(string); callback toggle-talk(); callback save(); callback folder(); callback try-voice(); callback clear();
@@ -158,7 +158,8 @@ export component App inherits Window {
                         sf := FocusScope { focus-on-click: false; key-pressed(e) => { if (e.text == " " || e.text == Key.Return) { root.open-list(); return accept; } reject } } }
                     Btn { width: 116px; text: root.running ? "Стоп" : "Начать"; enabled: root.ready; fill: root.running ? C.card : C.accent; ink: root.running ? C.danger : black; weight: 600; clicked => { root.run(); } } }
                 Rectangle { height: 10px; }
-                Card { Tick { text: "Говорить по-английски"; hint: root.talk-hint; on: root.talk; enabled: root.talk-ready; tip: "Твой микрофон проходит через Lingo: ты говоришь по-русски, а в разговоре слышно английский"; toggled => { root.toggle-talk(); } } }
+                Card { Tick { text: root.french ? "Говорить по-французски" : "Говорить по-английски"; hint: root.talk-hint; on: root.talk; enabled: root.talk-ready; tip: "Твой микрофон проходит через Lingo: ты говоришь по-русски, а в разговоре слышно перевод"; toggled => { root.toggle-talk(); } } Rule { }
+                    Choice { name: "Язык"; items: ["Английский", "Французский"]; at: root.french ? 1 : 0; chosen(i) => { root.tongue(i); } } }
                 Rectangle { height: 10px; }
                 HorizontalLayout { spacing: 12px; padding-left: 4px;
                     Text { text: "Нейросеть"; font-size: 13.5px; color: C.muted; vertical-alignment: center; Touch { mouse-cursor: default; tip: "Уточняет перевод по смыслу всего разговора и исправляет то, что плохо расслышалось. Текст разговора уходит в интернет, звук нет."; } }
